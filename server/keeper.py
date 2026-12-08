@@ -218,7 +218,8 @@ def doctor():
     if cnt("SELECT COUNT(*) FROM %s_movement WHERE proc=0 AND endtime<UNIX_TIMESTAMP()-3600;" % TAG):
         problems.append("有超过 1 小时未结算的行军")
     if cnt("SELECT COUNT(*) FROM %s_units un JOIN %s_vdata v ON v.wref=un.vref "
-           "WHERE un.hero>0 AND NOT EXISTS (SELECT 1 FROM %s_hero h WHERE h.uid=v.owner AND h.dead=0);" % (TAG, TAG, TAG)):
+           "WHERE v.owner=%d AND un.hero>0 AND NOT EXISTS "
+           "(SELECT 1 FROM %s_hero h WHERE h.uid=v.owner AND h.dead=0);" % (TAG, TAG, MY_UID, TAG)):
         problems.append("英雄已死但 units.hero=1（会让自动化崩溃）")
     if cnt("SELECT COUNT(*) FROM (SELECT vref FROM %s_fdata GROUP BY vref HAVING COUNT(*)>1) x;" % TAG):
         problems.append("fdata 有重复村庄行")
@@ -574,6 +575,11 @@ def situation_lines():
                   "WHERE v.owner=%d;" % (TAG, TAG, MY_UID))[0][0]
         out.append("我们：图纸 %s 张（已激活 %s），奇迹 Lv%s，防御向 %s 兵" %
                    (art[0], art[1], int(float(ww)), format(int(float(dfd)), ",")))
+        ally_bp = sql("SELECT COUNT(*) FROM %s_artefacts a JOIN %s_users u ON u.id=a.owner "
+                      "WHERE u.alliance=(SELECT alliance FROM %s_users WHERE id=%d) "
+                      "AND u.id<>%d AND u.id>4 AND a.type=11 AND a.active=1 AND a.del=0;"
+                      % (TAG, TAG, TAG, MY_UID, MY_UID))[0][0]
+        out.append("联盟图纸（WW≥50 用）：%s" % ("已满足" if int(float(ally_bp)) else "未满足"))
         opp = sql("SELECT u.username,"
                   "(SELECT COUNT(*) FROM %s_vdata v WHERE v.owner=u.id),"
                   "(SELECT IFNULL(SUM(x.u1+x.u2+x.u3+x.u4+x.u5+x.u6+x.u7+x.u8+x.u9+x.u10),0) "

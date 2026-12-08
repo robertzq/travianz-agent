@@ -1344,8 +1344,9 @@ def cmd_attack(rc, args):
         return
 
     if args.wref:
-        rc.run(f'{CURL} -b {JAR} -c {JAR} -o /dev/null "{BASE}/dorf1.php?newdid={args.wref}"')
-    step1 = {"c": mode, "x": args.x, "y": args.y, "s1": "ok", **units}
+        rc.run(f'{CURL} -b {JAR} -c {JAR} -L -o /dev/null "{BASE}/dorf1.php?newdid={args.wref}"')
+    step1 = {"c": mode, "x": args.x, "y": args.y, "s1": "ok",
+             "id": "39", "spy": args.spy, **units}
     html = _a2b_post(rc, step1)
     m = re.search(r'name="timestamp_checksum" value="([^"]+)"', html)
     ck = re.search(r'name="ckey" value="([^"]+)"', html)
