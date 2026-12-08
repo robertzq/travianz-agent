@@ -81,7 +81,7 @@
 └─────────────────────────────────────────────┘
 ```
 
-- **SQL 只读**：`tv` 通过 `docker exec travianz-db mariadb ...` 查询，表前缀默认 `s4343_`（TravianZ 安装时生成）。
+- **SQL 只读**：`tv` 通过 `docker exec travianz-db mariadb ...` 查询，表前缀（安装时生成，例如 `s0000_`）。
 - **HTTP 写**：服务器上用 `curl` 访问游戏域名，并用 `--resolve <域名>:443:127.0.0.1` 强制解析到本机，避免公网 DNS/证书问题。
 - **会话**：`tv login` 把 `PHPSESSID` 存到服务器 `/data/travian-agent/cookies.txt`（600）。
 - **令牌**：建造要 `checker`，市场要 `mchecker`，从容器 `/tmp/sess_<PHPSESSID>` 读取；每次写后轮换。
@@ -211,7 +211,7 @@ chmod 600 .config/account.json
 | `accesskey_csv` | 上面 CSV 的路径 | `~/Documents/aliyun_access/.config/AccessKey.csv` |
 | `account_json` | 游戏账号文件路径 | `~/Documents/travian-agent/.config/account.json` |
 | `database` | 数据库名 | `travian` |
-| `table_prefix` | TravianZ 表前缀 | `s4343` |
+| `table_prefix` | TravianZ 表前缀 | `s0000` |
 | `my_uid` | 你的游戏 user id | `7` |
 | `account_name` | 显示名（态势图用） | `YourAccount` |
 | `travian_base` | 游戏站点 URL | `https://travian.example.com` |
@@ -526,7 +526,7 @@ python3 /data/travian-agent/keeper.py     # 手动跑一轮
 **Q：`--resolve` 是什么？**
 把游戏域名强制解析到 `127.0.0.1`，避免公网 DNS/证书问题；`-k` 忽略自签证书。
 
-**Q：表前缀不是 `s4343`？**
+**Q：表前缀不是 `s0000`？**
 改 `config.json` 的 `table_prefix`，或在数据库里 `SHOW TABLES` 看实际前缀。
 
 **Q：`tv map --png` 失败？**

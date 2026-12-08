@@ -43,7 +43,7 @@ CREDS = AGENT + "/.config/account.json"
 MAILCFG = AGENT + "/.config/mail.json"
 LOG = AGENT + "/keeper.log"
 STATE = AGENT + "/keeper-state.json"
-TAG = CFG.get("table_prefix", "s4343")
+TAG = CFG.get("table_prefix", "s0000")
 MY_UID = int(CFG.get("my_uid", 7))
 
 BUILD_NAMES = {1: "木材", 2: "黏土", 3: "铁矿", 4: "粮食", 5: "锯木厂", 6: "砖窑", 7: "铸铁厂",

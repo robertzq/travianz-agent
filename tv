@@ -51,7 +51,7 @@ except Exception:
 
 INSTANCE = CFG.get("instance_id", "i-xxxxxxxxxxxxxxxx")
 REGION = CFG.get("region", "cn-hangzhou")
-TAG = CFG.get("table_prefix", "s4343")
+TAG = CFG.get("table_prefix", "s0000")
 DB = CFG.get("database", "travian")
 MY_UID = int(CFG.get("my_uid", 7))
 ACCOUNT_NAME = CFG.get("account_name", "我方")

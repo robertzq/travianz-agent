@@ -4,7 +4,7 @@
   "accesskey_csv": "~/Documents/aliyun_access/.config/AccessKey.csv",
   "account_json": "~/Documents/travian-agent/.config/account.json",
   "database": "travian",
-  "table_prefix": "s4343",
+  "table_prefix": "s0000",
   "my_uid": 7,
   "account_name": "YourAccount",
   "travian_base": "https://travian.example.com",
