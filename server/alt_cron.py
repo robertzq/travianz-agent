@@ -51,6 +51,17 @@ def cred_file(key, a):
     return p
 
 
+def troops(uid):
+    try:
+        r = keeper.sql(
+            "SELECT IFNULL(SUM(u.u1+u.u2+u.u3+u.u4+u.u5+u.u6+u.u7+u.u8+u.u9+u.u10),0) "
+            "FROM %s_units u JOIN %s_vdata v ON v.wref=u.vref WHERE v.owner=%d;"
+            % (TAG, TAG, uid))
+        return int(float(r[0][0]))
+    except Exception:
+        return -1
+
+
 def run_alt(key):
     try:
         alts = json.load(open(AGENT + "/.config/alt_accounts.json", encoding="utf-8"))
@@ -68,11 +79,19 @@ def run_alt(key):
     if probs:
         keeper.log("ALT %s 体检异常，跳过：%s" % (key, "；".join(probs)))
         return
+    before = troops(a["uid"])
     b_ok, b_skip = keeper.autobuild()
     g_ok, g_spent = keeper.finish_builds()
     t_ok = keeper.train()
-    keeper.log("ALT %s：建造 %d（跳过 %d），加速 %d 村/%d 金币，练兵 %d"
-               % (key, b_ok, b_skip, g_ok, g_spent, t_ok))
+    after = troops(a["uid"])
+    keeper.log("ALT %s：建造 %d（跳过 %d），加速 %d 村/%d 金币，练兵 %d，兵力 %s→%s"
+               % (key, b_ok, b_skip, g_ok, g_spent, t_ok, before, after))
+    if before > 1000 and after >= 0 and after < before * 0.8:
+        keeper.send_mail("[Travian][警报] %s 兵力异常下降" % a["username"],
+                         "%s 一轮自动化前 %d 兵，之后只剩 %d。\n"
+                         "本轮动作：建造 %d、加速 %d 村、练兵 %d。\n"
+                         "若怀疑是自动化导致，请立刻停用该账号的 cron。"
+                         % (a["username"], before, after, b_ok, g_ok, t_ok))
 
 
 def ww_boot():
