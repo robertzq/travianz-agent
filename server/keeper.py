@@ -510,7 +510,7 @@ def npc_swap(st, min_gain=40000, max_gold=12):
     used = ok = 0
     for v in villages():
         wref = v["wref"]
-        if now - done.get(str(wref), 0) < 10 * 3600:
+        if now - done.get(str(wref), 0) < 3 * 3600:
             continue
         if v["maxstore"] <= 0:
             continue
