@@ -2,6 +2,11 @@
 (() => {
   "use strict";
 
+  if (!window.DATA) {
+    document.body.innerHTML = '<div style="padding:40px;color:#e05a4e;font:14px -apple-system,\'PingFang SC\',sans-serif">缺少 viz/data.js：请先运行 <code>python3 viz/build_data.py out/data.json</code></div>';
+    return;
+  }
+
   const $ = (s, r = document) => r.querySelector(s);
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const fmtInt = (n) => Math.round(n).toLocaleString("en-US");
