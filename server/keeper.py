@@ -479,23 +479,25 @@ def train():
 
 # ---------------------------------------------------------------- 资源置换
 def npc_targets(total, maxstore, maxcrop):
-    """木优先的库存重排：粮留 30% 粮仓、泥铁各留 25% 仓库，其余堆木头。"""
+    """库存重排：粮留 30% 粮仓，木/泥/铁先各留 15% 仓库，再把余量平均灌给木/泥/铁。"""
     wcap = int(maxstore * 0.98)
-    sc = int(maxstore * 0.98)
     ccap = int(maxcrop * 0.95)
     cf = int(maxcrop * 0.30)
-    clf = int(maxstore * 0.25)
-    irf = int(maxstore * 0.25)
-    floors = cf + clf + irf
-    if total <= floors:
-        return 0, clf, irf, cf
-    wood = min(total - floors, wcap)
-    rem = total - floors - wood
-    crop, clay, iron = cf, clf, irf
-    add = min(rem, ccap - crop); crop += add; rem -= add
-    add = min(rem, sc - clay); clay += add; rem -= add
-    add = min(rem, sc - iron); iron += add; rem -= add
-    return int(wood), int(clay), int(iron), int(crop)
+    of = int(maxstore * 0.15)
+    floors = cf + of * 3
+    wood = clay = iron = of
+    crop = cf
+    rem = total - floors
+    if rem <= 0:
+        return 0, of, of, cf
+    t = [wood, clay, iron]
+    for k in range(3):
+        share = rem // (3 - k)
+        add = min(share, wcap - t[k])
+        t[k] += add
+        rem -= add
+    crop += min(rem, ccap - crop)
+    return int(t[0]), int(t[1]), int(t[2]), int(crop)
 
 
 def npc_swap(st, min_gain=40000, max_gold=12):
@@ -508,7 +510,7 @@ def npc_swap(st, min_gain=40000, max_gold=12):
     used = ok = 0
     for v in villages():
         wref = v["wref"]
-        if now - done.get(str(wref), 0) < 20 * 3600:
+        if now - done.get(str(wref), 0) < 10 * 3600:
             continue
         if v["maxstore"] <= 0:
             continue
@@ -521,9 +523,14 @@ def npc_swap(st, min_gain=40000, max_gold=12):
             continue
         wood, clay, iron, crop = (int(x) for x in v["res"])
         total = wood + clay + iron + crop
+        near_full = (wood >= v["maxstore"] * 0.92 or clay >= v["maxstore"] * 0.92
+                     or iron >= v["maxstore"] * 0.92 or crop >= v["maxcrop"] * 0.92)
+        if not near_full:
+            continue
         tw, tc, ti, tp = npc_targets(total, v["maxstore"], v["maxcrop"])
-        gain = tw - wood
-        if gain < min_gain or wood > v["maxstore"] * 0.45:
+        gain = (max(0, tw - wood) + max(0, tc - clay)
+                + max(0, ti - iron) + max(0, tp - crop))
+        if gain < min_gain:
             continue
         if gold - 3 < GOLD_RESERVE or used >= max_gold:
             break
@@ -536,8 +543,11 @@ def npc_swap(st, min_gain=40000, max_gold=12):
         used += 3
         ok += 1
         done[str(wref)] = now
-        log("置换 %s %s 木 %s→%s（+%s，-3 金币）"
-            % (v["xy"], v["name"], format(wood, ","), format(tw, ","), format(gain, ",")))
+        log("置换 %s %s 木泥铁粮 %s/%s/%s/%s→%s/%s/%s/%s（+%s，-3 金币）"
+            % (v["xy"], v["name"],
+               format(wood, ","), format(clay, ","), format(iron, ","), format(crop, ","),
+               format(tw, ","), format(tc, ","), format(ti, ","), format(tp, ","),
+               format(gain, ",")))
         time.sleep(1)
     return ok
 
