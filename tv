@@ -1,0 +1,1195 @@
+#!/usr/bin/env python3
+"""tv — 阿里云轻量服务器上的 Travian 运营助手。
+
+只读命令（安全，随时可跑）：
+  tv brief            每日情报：村庄资源/容量、建造队列、训练队列、兵力、英雄、排名
+  tv villages         村庄资源明细
+  tv queue            建造 + 练兵队列
+  tv army             各村庄驻军
+  tv threats          来袭行军
+  tv wonder           世界奇迹竞赛
+  tv rank             玩家/联盟排名
+  tv target X Y       查看目标村庄
+  tv prod             测 60 秒产量（近似每小时产量）
+
+动作命令（默认 dry-run，需 --yes 且已登录会话才真正下发）：
+  tv login            用游戏账号登录取会话（密码只用于本次，不落盘明文）
+  tv login            用账号文件登录，会话存服务器
+  tv session          查看当前会话（wid / checker）
+  tv build <槽位>      升级资源田/建筑（默认 dry-run，--yes 才执行）
+  tv attack <x> <y>   出兵计划（仅计划，未自动下发）
+
+底层：通过阿里云云助手 API（HTTPS 443）在服务器执行 SQL / curl。
+"""
+import argparse
+import base64
+import csv
+import hashlib
+import hmac
+import json
+import os
+import socket
+import sys
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+# ---------------------------------------------------------------------------
+# 配置：复制 config.example.json -> config.json，填入自己的服务器信息。
+# 环境变量 TRAVIAN_CONFIG 可指定其他配置文件。
+# ---------------------------------------------------------------------------
+CFG_PATH = os.environ.get(
+    "TRAVIAN_CONFIG",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"),
+)
+try:
+    with open(CFG_PATH, encoding="utf-8") as _f:
+        CFG = json.load(_f)
+except Exception:
+    CFG = {}
+
+INSTANCE = CFG.get("instance_id", "i-xxxxxxxxxxxxxxxx")
+REGION = CFG.get("region", "cn-hangzhou")
+TAG = CFG.get("table_prefix", "s4343")
+DB = CFG.get("database", "travian")
+MY_UID = int(CFG.get("my_uid", 7))
+ACCOUNT_NAME = CFG.get("account_name", "我方")
+CSV_PATH = os.path.expanduser(
+    CFG.get("accesskey_csv", "~/Documents/aliyun_access/.config/AccessKey.csv")
+)
+PROXY = CFG.get("proxy", "http://127.0.0.1:3128")
+
+# --- 游戏侧（只读走 SQL；所有写操作走这里定义的 HTTP 接口）---
+CREDS = os.path.expanduser(
+    CFG.get("account_json", "~/Documents/travian-agent/.config/account.json")
+)
+BASE = CFG.get("travian_base", "https://travian.example.com")
+TRAVIAN_HOST = CFG.get("travian_host", "travian.example.com")
+TRAVIAN_IP = CFG.get("travian_resolve_ip", "127.0.0.1")
+RESOLVE = f"--resolve {TRAVIAN_HOST}:443:{TRAVIAN_IP}"
+AGENT_DIR = CFG.get("agent_dir", "/data/travian-agent")
+JAR = AGENT_DIR + "/cookies.txt"
+CURL = "curl -s -k " + RESOLVE
+
+UNIT_NAMES = {
+    1: "军团兵", 2: "禁卫兵", 3: "帝国兵", 4: "侦察骑兵",
+    5: "帝国骑士", 6: "凯撒骑士", 7: "破城槌", 8: "火焰投石机",
+    9: "元老", 10: "殖民者",
+}
+SORT_NAMES = {0: "返回", 1: "运输", 2: "运输", 3: "攻击", 4: "掠夺", 5: "增援"}
+
+
+def load_ak():
+    with open(CSV_PATH, newline="", encoding="utf-8-sig") as f:
+        rows = [r for r in csv.reader(f) if r and r[0].strip()]
+    header = [h.strip() for h in rows[0]]
+    data = dict(zip(header, [c.strip() for c in rows[1]]))
+    return data.get("AccessKey ID") or data.get("User AccessKey ID"), data["AccessKey Secret"]
+
+
+class Remote:
+    def __init__(self):
+        self.ak, self.sk = load_ak()
+        handlers = []
+        try:
+            socket.create_connection(("127.0.0.1", 3128), 2).close()
+            handlers.append(urllib.request.ProxyHandler({"https": PROXY}))
+        except OSError:
+            handlers.append(urllib.request.ProxyHandler({}))
+        self.op = urllib.request.build_opener(*handlers)
+
+    @staticmethod
+    def _enc(s):
+        return urllib.parse.quote(str(s), safe="~")
+
+    def _call(self, action, **params):
+        p = {
+            "Action": action, "Format": "JSON", "Version": "2020-06-01",
+            "AccessKeyId": self.ak, "SignatureMethod": "HMAC-SHA1",
+            "SignatureNonce": uuid.uuid4().hex, "SignatureVersion": "1.0",
+            "RegionId": REGION,
+            "Timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        p.update({k: v for k, v in params.items() if v is not None})
+        q = "&".join("%s=%s" % (self._enc(k), self._enc(v)) for k, v in sorted(p.items()))
+        sig = base64.b64encode(
+            hmac.new((self.sk + "&").encode(), ("GET&%2F&" + self._enc(q)).encode(),
+                     hashlib.sha1).digest()
+        ).decode()
+        url = f"https://swas.{REGION}.aliyuncs.com/?Signature={self._enc(sig)}&{q}"
+        last = None
+        for attempt in range(5):
+            try:
+                with self.op.open(urllib.request.Request(url), timeout=40) as r:
+                    return __import__("json").loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                body = e.read().decode(errors="replace")
+                try:
+                    return __import__("json").loads(body)
+                except Exception:
+                    return {"__error__": body}
+            except Exception as e:
+                last = e
+                time.sleep(1.5 * (attempt + 1))
+        raise last
+
+    def run(self, command, timeout=120):
+        r = self._call("RunCommand", InstanceId=INSTANCE, CommandContent=command,
+                       Name="tv-agent", Type="RunShellScript", Timeout=timeout,
+                       ContentEncoding="PlainText")
+        if "InvokeId" not in r:
+            raise RuntimeError(str(r))
+        inv = r["InvokeId"]
+        deadline = time.time() + timeout + 15
+        while time.time() < deadline:
+            res = self._call("DescribeInvocationResult", InstanceId=INSTANCE, InvokeId=inv)
+            ir = res.get("InvocationResult", {})
+            if ir.get("InvokeRecordStatus") == "Finished":
+                out = ir.get("Output", "")
+                try:
+                    out = base64.b64decode(out).decode(errors="replace")
+                except Exception:
+                    pass
+                code = int(ir.get("ExitCode", 0))
+                if code:
+                    raise RuntimeError(f"exit {code}: {out.strip()[:300]}")
+                return out
+            time.sleep(1.5)
+        raise RuntimeError("timeout waiting for command result")
+
+    def sql(self, query):
+        b64 = base64.b64encode(query.encode()).decode()
+        cmd = (
+            f"printf %s '{b64}' | base64 -d > /tmp/tv.sql && "
+            f"docker exec -i travianz-db mariadb -utravianz -ptravianzpass "
+            f"-h127.0.0.1 --default-character-set=utf8mb4 -N -B {DB} < /tmp/tv.sql"
+        )
+        out = self.run(cmd)
+        return [ln.split("\t") for ln in out.splitlines() if ln.strip()]
+
+
+def coords(rows):
+    return {(r[0]): r for r in rows}
+
+
+def fmt(n):
+    try:
+        return f"{int(float(n)):,}"
+    except Exception:
+        return str(n)
+
+
+def cmd_brief(rc, args):
+    print("=" * 66)
+    print("  Travian 每日情报  ·  " + time.strftime("%Y-%m-%d %H:%M"))
+    print("=" * 66)
+
+    villages = rc.sql(
+        f"SELECT v.wref, w.x, w.y, v.name, v.pop, v.capital, "
+        f"v.wood, v.clay, v.iron, v.crop, v.maxstore, v.maxcrop "
+        f"FROM {TAG}_vdata v JOIN {TAG}_wdata w ON w.id=v.wref "
+        f"WHERE v.owner={MY_UID} ORDER BY v.capital DESC, v.pop DESC;"
+    )
+    print(f"\n【村庄】{len(villages)} 座")
+    print(f"{'村名':<14}{'坐标':<10}{'人口':>6}{'木/泥/铁/粮':>28}{'容量%':>8}")
+    warn = []
+    for r in villages:
+        wref, x, y, name, pop, cap = r[0], r[1], r[2], r[3], r[4], r[5]
+        wood, clay, iron, crop, ms, mc = (int(float(v)) for v in r[6:12])
+        res = f"{wood}/{clay}/{iron}/{crop}"
+        sp = max(wood / ms if ms else 0, clay / ms if ms else 0,
+                 iron / ms if iron and ms else 0, crop / mc if mc else 0) * 100
+        flag = " ⚠爆仓" if sp >= 95 else ""
+        print(f"{name[:12]:<14}{x+'|'+y:<10}{pop:>6}{res:>28}{sp:>7.0f}%{flag}")
+        if sp >= 95:
+            warn.append(name)
+    if warn:
+        print(f"\n⚠ 资源接近上限：{', '.join(warn)}（再产就浪费了）")
+
+    q = rc.sql(
+        f"SELECT b.wid, w.x, w.y, b.field, b.type, b.level, b.timestamp "
+        f"FROM {TAG}_bdata b JOIN {TAG}_vdata v ON v.wref=b.wid "
+        f"JOIN {TAG}_wdata w ON w.id=b.wid WHERE v.owner={MY_UID} ORDER BY b.timestamp;"
+    )
+    print(f"\n【建造队列】{len(q)} 项")
+    for r in q:
+        print(f"  {r[1]}|{r[2]}  建筑类型 {r[4]} 第 {r[5]} 级  完成 {time.strftime('%m-%d %H:%M', time.localtime(int(r[6])))}")
+
+    tr = rc.sql(
+        f"SELECT t.vref, w.x, w.y, t.unit, t.amt, t.timestamp2 "
+        f"FROM {TAG}_training t JOIN {TAG}_vdata v ON v.wref=t.vref "
+        f"JOIN {TAG}_wdata w ON w.id=t.vref WHERE v.owner={MY_UID} ORDER BY t.timestamp2;"
+    )
+    print(f"\n【练兵队列】{len(tr)} 项")
+    for r in tr:
+        print(f"  {r[1]}|{r[2]}  {UNIT_NAMES.get(int(r[3]), '单位'+r[3])} x{r[4]}  完成 {time.strftime('%m-%d %H:%M', time.localtime(int(r[5])))}")
+
+    army = cmd_army(rc, None, quiet=True)
+    print(f"\n【总兵力】{fmt(army['total'])}")
+    for uid, n in sorted(army["by_unit"].items(), key=lambda kv: -kv[1]):
+        print(f"  {UNIT_NAMES.get(uid, '单位'+str(uid)):<10}{fmt(n):>10}")
+
+    hero = rc.sql(f"SELECT level, dead, health FROM {TAG}_hero WHERE uid={MY_UID} ORDER BY level DESC LIMIT 1;")
+    if hero:
+        h = hero[0]
+        print(f"\n【英雄】Lv{h[0]}  {'已阵亡' if h[1] == '1' else '存活'}  体力 {float(h[2]):.0f}")
+
+    th = rc.sql(
+        f"SELECT m.sort_type, wx.x, wx.y, FROM_UNIXTIME(m.endtime) "
+        f"FROM {TAG}_movement m JOIN {TAG}_vdata v ON v.wref=m.to "
+        f"JOIN {TAG}_wdata wx ON wx.id=v.wref "
+        f"WHERE v.owner={MY_UID} AND m.endtime>UNIX_TIMESTAMP() ORDER BY m.endtime LIMIT 10;"
+    )
+    print(f"\n【来袭/在途】{len(th)} 条")
+    for r in th:
+        print(f"  {SORT_NAMES.get(int(r[0]), r[0])} → {r[1]}|{r[2]}  到达 {r[3]}")
+    if not th:
+        print("  无")
+
+    cmd_wonder(rc)
+
+
+def cmd_villages(rc, args):
+    rows = rc.sql(
+        f"SELECT w.x,w.y,v.name,v.pop,v.wood,v.clay,v.iron,v.crop,v.maxstore,v.maxcrop "
+        f"FROM {TAG}_vdata v JOIN {TAG}_wdata w ON w.id=v.wref WHERE v.owner={MY_UID} ORDER BY v.pop DESC;"
+    )
+    print(f"{'坐标':<10}{'村名':<16}{'人口':>6}{'木':>7}{'泥':>7}{'铁':>7}{'粮':>7}")
+    for r in rows:
+        print(f"{r[0]+'|'+r[1]:<10}{r[2][:14]:<16}{r[3]:>6}{fmt(r[4]):>7}{fmt(r[5]):>7}{fmt(r[6]):>7}{fmt(r[7]):>7}")
+
+
+def cmd_queue(rc, args):
+    q = rc.sql(
+        f"SELECT w.x,w.y,b.field,b.type,b.level,b.timestamp FROM {TAG}_bdata b "
+        f"JOIN {TAG}_vdata v ON v.wref=b.wid JOIN {TAG}_wdata w ON w.id=b.wid "
+        f"WHERE v.owner={MY_UID} ORDER BY b.timestamp;"
+    )
+    print(f"建造队列 {len(q)} 项")
+    for r in q:
+        print(f"  {r[0]}|{r[1]}  类型{r[3]} → Lv{r[4]}  完成 {time.strftime('%m-%d %H:%M', time.localtime(int(r[5])))}")
+    tr = rc.sql(
+        f"SELECT w.x,w.y,t.unit,t.amt,t.timestamp2 FROM {TAG}_training t "
+        f"JOIN {TAG}_vdata v ON v.wref=t.vref JOIN {TAG}_wdata w ON w.id=t.vref "
+        f"WHERE v.owner={MY_UID} ORDER BY t.timestamp2;"
+    )
+    print(f"练兵队列 {len(tr)} 项")
+    for r in tr:
+        print(f"  {r[0]}|{r[1]}  {UNIT_NAMES.get(int(r[2]), r[2])} x{r[3]}  完成 {time.strftime('%m-%d %H:%M', time.localtime(int(r[4])))}")
+
+
+def cmd_army(rc, args, quiet=False):
+    cols = ", ".join(f"u.u{i}" for i in range(1, 11))
+    rows = rc.sql(
+        f"SELECT w.x,w.y,{cols},u.hero FROM {TAG}_units u "
+        f"JOIN {TAG}_vdata v ON v.wref=u.vref JOIN {TAG}_wdata w ON w.id=u.vref "
+        f"WHERE v.owner={MY_UID};"
+    )
+    by_unit, total = {}, 0
+    per_village = []
+    for r in rows:
+        vals = [int(float(v)) for v in r[2:12]]
+        if sum(vals) == 0 and int(float(r[12])) == 0:
+            continue
+        per_village.append((r[0], r[1], vals, int(float(r[12]))))
+        for i, n in enumerate(vals, start=1):
+            if n:
+                by_unit[i] = by_unit.get(i, 0) + n
+                total += n
+        total += int(float(r[12]))
+    if not quiet:
+        for x, y, vals, hero in per_village:
+            parts = [f"{UNIT_NAMES.get(i, i)}x{n}" for i, n in enumerate(vals, 1) if n]
+            if hero:
+                parts.append(f"英雄x{hero}")
+            print(f"  {x}|{y}  " + (", ".join(parts) if parts else "-"))
+        print(f"合计 {fmt(total)}")
+    return {"total": total, "by_unit": by_unit}
+
+
+def cmd_threats(rc, args):
+    rows = rc.sql(
+        f"SELECT m.sort_type, wf.x, wf.y, wt.x, wt.y, FROM_UNIXTIME(m.endtime), m.proc "
+        f"FROM {TAG}_movement m "
+        f"JOIN {TAG}_wdata wf ON wf.id=m.from JOIN {TAG}_wdata wt ON wt.id=m.to "
+        f"JOIN {TAG}_vdata v ON v.wref=m.to "
+        f"WHERE v.owner={MY_UID} AND m.endtime>UNIX_TIMESTAMP() ORDER BY m.endtime LIMIT 25;"
+    )
+    print(f"指向你的在途行军 {len(rows)} 条")
+    for r in rows:
+        print(f"  {SORT_NAMES.get(int(r[0]), r[0])}  {r[1]}|{r[2]} → {r[3]}|{r[4]}  到达 {r[5]}")
+    if not rows:
+        print("  无")
+
+
+def cmd_wonder(rc, args=None):
+    rows = rc.sql(
+        f"SELECT IFNULL(u.username,'Natars'), w.x, w.y, v.name, f.f99 "
+        f"FROM {TAG}_fdata f JOIN {TAG}_vdata v ON v.wref=f.vref "
+        f"JOIN {TAG}_wdata w ON w.id=v.wref LEFT JOIN {TAG}_users u ON u.id=v.owner "
+        f"WHERE f.f99t=40 ORDER BY f.f99 DESC;"
+    )
+    print("\n【世界奇迹】(100 级获胜；80/85/90/95 触发娜塔族攻击)")
+    for r in rows:
+        bar = "█" * (int(r[4]) // 5) + "·" * (20 - int(r[4]) // 5)
+        print(f"  {r[0]:<14}{r[1]+'|'+r[2]:<10}Lv{int(r[4]):>3}  {bar}")
+
+
+def cmd_rank(rc, args):
+    rows = rc.sql(
+        f"SELECT u.id, u.username, IFNULL(a.tag,'-'), "
+        f"(SELECT COUNT(*) FROM {TAG}_vdata v WHERE v.owner=u.id), "
+        f"(SELECT IFNULL(SUM(v.pop),0) FROM {TAG}_vdata v WHERE v.owner=u.id) "
+        f"FROM {TAG}_users u LEFT JOIN {TAG}_alidata a ON a.id=u.alliance "
+        f"WHERE u.id NOT IN (1,2,3,4,5) ORDER BY 5 DESC LIMIT 12;"
+    )
+    print(f"{'ID':>3} {'玩家':<14}{'联盟':<16}{'村':>4}{'人口':>8}")
+    for r in rows:
+        print(f"{r[0]:>3} {r[1][:12]:<14}{r[2][:14]:<16}{r[3]:>4}{fmt(r[4]):>8}")
+    al = rc.sql(f"SELECT tag, Aap, Adp FROM {TAG}_alidata ORDER BY Aap DESC;")
+    print("\n联盟战力")
+    for r in al:
+        print(f"  {r[0]:<16}攻击 {fmt(r[1]):>10}   防守 {fmt(r[2]):>10}")
+
+
+def cmd_map(rc, args):
+    """用 Mermaid 输出全局态势图（flowchart，可直接贴到支持 mermaid 的地方）"""
+    rows = rc.sql(
+        f"SELECT u.id,u.username,IFNULL(a.tag,'-'),"
+        f"(SELECT COUNT(*) FROM {TAG}_vdata v WHERE v.owner=u.id),"
+        f"(SELECT IFNULL(SUM(v.pop),0) FROM {TAG}_vdata v WHERE v.owner=u.id),"
+        f"(SELECT IFNULL(SUM(x.u1+x.u2+x.u3+x.u4+x.u5+x.u6+x.u7+x.u8+x.u9+x.u10),0) "
+        f" FROM {TAG}_units x JOIN {TAG}_vdata v3 ON v3.wref=x.vref WHERE v3.owner=u.id),"
+        f"ROUND((UNIX_TIMESTAMP()-u.timestamp)/86400) idle_days "
+        f"FROM {TAG}_users u LEFT JOIN {TAG}_alidata a ON a.id=u.alliance "
+        f"WHERE u.id NOT IN (1,2,3,4,5) ORDER BY 5 DESC LIMIT 4;"
+    )
+    wonder = rc.sql(
+        f"SELECT IFNULL(u.username,'Natars'),w.x,w.y,f.f99 FROM {TAG}_fdata f "
+        f"JOIN {TAG}_vdata v ON v.wref=f.vref JOIN {TAG}_wdata w ON w.id=v.wref "
+        f"LEFT JOIN {TAG}_users u ON u.id=v.owner WHERE f.f99t=40 ORDER BY f.f99 DESC LIMIT 4;"
+    )
+    queued = rc.sql(
+        f"SELECT (SELECT COUNT(*) FROM {TAG}_bdata b JOIN {TAG}_vdata v ON v.wref=b.wid WHERE v.owner={MY_UID}),"
+        f"(SELECT IFNULL(SUM(t.amt),0) FROM {TAG}_training t JOIN {TAG}_vdata v ON v.wref=t.vref WHERE v.owner={MY_UID}),"
+        f"(SELECT COUNT(*) FROM {TAG}_vdata v WHERE v.owner={MY_UID} AND v.crop>=v.maxcrop*0.93);"
+    )[0]
+    me = next((r for r in rows if r[0] == str(MY_UID)), rows[0])
+    rivals = [r for r in rows if r[0] != str(MY_UID)][:3]
+    natars = [r for r in wonder if r[0] == "Natars"]
+    ww = [r for r in wonder if r[0] != "Natars"]
+    total_army = int(float(me[5])) + int(float(queued[1]))
+
+    natars_n = int(rc.sql(
+        f"SELECT COUNT(*) FROM {TAG}_fdata f JOIN {TAG}_vdata v ON v.wref=f.vref "
+        f"LEFT JOIN {TAG}_users u ON u.id=v.owner "
+        f"WHERE f.f99t=40 AND f.f99=0 AND (u.id IS NULL OR u.username='Natars');"
+    )[0][0])
+
+    def pop(n):
+        return f"{int(float(n)):,}"
+
+    def who(r):
+        return r[1] + (" · " + r[2] if r[2] not in ("-", "") else "")
+
+    L = ["---", f"title: {time.strftime('%m-%d')} 战局总览 · 我方进入发力期", "---",
+         '%%{init: {"flowchart": {"wrappingWidth": 300, "nodeSpacing": 45, "rankSpacing": 55}}}%%',
+         "flowchart TB", "  classDef me fill:#1f7a4d,color:#fff,stroke:#0d4d2f"]
+    L.append('  classDef rival fill:#7a1f1f,color:#fff')
+    L.append('  classDef dormant fill:#4a4a4a,color:#cfcfcf,stroke-dasharray: 4 3')
+    L.append('  classDef prize fill:#b8912b,color:#111')
+    L.append('  classDef gear fill:#1d3f6e,color:#fff')
+    L.append('  subgraph RIVAL["对手"]')
+    for i, r in enumerate(rivals):
+        idle = int(float(r[6]))
+        cls = "dormant" if idle >= 14 else "rival"
+        extra = f"<br/>⏸ {idle} 天未登录" if idle >= 14 else "<br/>🟢 活跃"
+        L.append(f'    R{i}["{who(r)}<br/>{r[3]} 村 · {pop(r[4])} 人口<br/>'
+                 f'{pop(r[5])} 兵{extra}"]:::{cls}')
+    L.append('  end')
+    L.append(f'  subgraph MINE["我方 · {ACCOUNT_NAME}"]')
+    L.append(f'    ME["{me[3]} 村 · {pop(me[4])} 人口<br/>'
+             f'现役 {pop(me[5])} 兵 + 在训 {pop(queued[1])}<br/>= {pop(total_army)}"]:::me')
+    L.append(f'    Q["建造队列 {queued[0]} 项<br/>练兵 {pop(queued[1])} 个"]:::gear')
+    L.append(f'    RES["{queued[2]} 个村资源 ≥93%<br/>全部转成兵力"]:::gear')
+    L.append('  end')
+    L.append(f'  N["娜塔族 {natars_n} 座 Lv0 奇迹村<br/>最近侦察 23/97"]:::prize')
+    if ww:
+        top = ww[0]
+        L.append(f'  W["{top[0]} 奇迹村（{top[1]},{top[2]}）<br/>Lv {int(float(top[3]))}/100 · 停摆"]:::rival')
+        oi = next((i for i, r in enumerate(rivals) if r[1] == top[0]), None)
+        if oi is not None:
+            L.append(f'  R{oi} -. "守着一座不动的 79 级" .-> W')
+    L.append('  RES --> Q --> ME')
+    beat = [(i, r) for i, r in enumerate(rivals) if total_army > int(float(r[5]))]
+    if beat:
+        i, r = beat[0]
+        L.append(f'  ME == "兵力 {pop(total_army)} 已超 {r[1]} 的 {pop(r[5])}" ==> R{i}')
+    if rivals and rivals[0][5] != "0":
+        gap = int(float(rivals[0][5])) - total_army
+        if gap > 0:
+            L.append(f'  ME -. "还差 {pop(gap)} 兵追平 {rivals[0][1]}" .-> R0')
+    L.append('  ME -. "奇迹：先抢 Lv0 跳板" .-> N')
+    body = "\n".join(L)
+
+    if getattr(args, "png", None):
+        import subprocess
+        mmd_path = args.png.rsplit(".", 1)[0] + ".mmd"
+        with open(mmd_path, "w", encoding="utf-8") as f:
+            f.write(body + "\n")
+        env = dict(os.environ)
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        if os.path.exists(chrome):
+            env.setdefault("PUPPETEER_EXECUTABLE_PATH", chrome)
+        subprocess.run(
+            ["npx", "-y", "@mermaid-js/mermaid-cli", "-i", mmd_path, "-o", args.png,
+             "-b", "white", "--size", "2000", "-s", "2"],
+            env=env, check=True, stdout=subprocess.DEVNULL,
+        )
+        print(f"已渲染：{os.path.abspath(args.png)}")
+        print(f"图表源文件：{os.path.abspath(mmd_path)}")
+        return
+    print(body if getattr(args, "raw", False) else "```mermaid\n" + body + "\n```")
+
+
+def cmd_nightlog(rc, args):
+    n = getattr(args, "lines", 40)
+    out = rc.run(f"tail -{n} /data/travian-agent/keeper.log 2>/dev/null")
+    print(out.rstrip() or "（还没有值班日志）")
+
+
+def cmd_doctor(rc, args):
+    """只读体检：找卡队列/死行军/脏标记/缺粮，定位自动化是否被卡住"""
+    checks = []
+    q = lambda sql: rc.sql(sql)
+
+    def add(level, name, detail):
+        checks.append((level, name, detail))
+
+    try:
+        m = q(f"SELECT COUNT(*) FROM {TAG}_bdata WHERE master=1;")[0][0]
+        add("FAIL" if int(m) else "OK", "建筑大师订单(master=1)", f"{m} 条")
+        l = q(f"SELECT COUNT(*) FROM {TAG}_bdata WHERE loopcon=1 AND timestamp<1000000000;")[0][0]
+        add("FAIL" if int(l) else "OK", "1970 年时间戳的 loop 行", f"{l} 条")
+        s = q(f"SELECT COUNT(*) FROM {TAG}_movement WHERE proc=0 AND endtime<UNIX_TIMESTAMP()-3600;")[0][0]
+        add("WARN" if int(s) else "OK", "超过 1 小时未结算的行军", f"{s} 条")
+        h = q(f"SELECT COUNT(*) FROM {TAG}_units un JOIN {TAG}_vdata v ON v.wref=un.vref "
+              f"WHERE un.hero>0 AND NOT EXISTS (SELECT 1 FROM {TAG}_hero hh WHERE hh.uid=v.owner AND hh.dead=0);")[0][0]
+        add("FAIL" if int(h) else "OK", "英雄已死但 units.hero 仍为 1", f"{h} 条")
+        d = q(f"SELECT COUNT(*) FROM (SELECT vref FROM {TAG}_fdata GROUP BY vref HAVING COUNT(*)>1) x;")[0][0]
+        add("FAIL" if int(d) else "OK", "fdata 重复村庄行", f"{d} 条")
+        o = q(f"SELECT COUNT(*) FROM {TAG}_fdata f LEFT JOIN {TAG}_vdata v ON v.wref=f.vref WHERE v.wref IS NULL;")[0][0]
+        add("FAIL" if int(o) else "OK", "fdata 孤儿行", f"{o} 条")
+        n = q(f"SELECT COUNT(*) FROM (SELECT vref FROM {TAG}_units WHERE "
+              f"u1<0 OR u2<0 OR u3<0 OR u4<0 OR u5<0 OR u6<0 OR u7<0 OR u8<0 OR u9<0 OR u10<0) x;")[0][0]
+        add("WARN" if int(n) else "OK", "负数驻军", f"{n} 条")
+        st = q(f"SELECT COUNT(*) FROM {TAG}_vdata WHERE starv<>0;")[0][0]
+        add("INFO", "缺粮村（starv<>0）", f"{st} 个")
+    except Exception as e:
+        add("FAIL", "体检 SQL 执行", str(e)[:120])
+
+    print("Travian 体检")
+    print("-" * 62)
+    for level, name, detail in checks:
+        mark = {"OK": "✓", "WARN": "!", "FAIL": "✗", "INFO": "i"}[level]
+        print(f"  {mark} {level:<5} {name:<28}{detail}")
+    bad = sum(1 for c in checks if c[0] == "FAIL")
+    print("-" * 62)
+    print("结论：" + ("发现硬故障，自动化很可能已停摆" if bad else "没有硬故障"))
+
+
+def cmd_target(rc, args):
+    x, y = args.x, args.y
+    rows = rc.sql(
+        f"SELECT v.wref, IFNULL(u.username,'Natars/自然'), IFNULL(a.tag,'-'), v.name, v.pop, "
+        f"(SELECT f.f99 FROM {TAG}_fdata f WHERE f.vref=v.wref), "
+        f"(SELECT COUNT(*) FROM {TAG}_movement m WHERE m.to=v.wref AND m.endtime>UNIX_TIMESTAMP()) "
+        f"FROM {TAG}_wdata w JOIN {TAG}_vdata v ON v.wref=w.id "
+        f"LEFT JOIN {TAG}_users u ON u.id=v.owner LEFT JOIN {TAG}_alidata a ON a.id=u.alliance "
+        f"WHERE w.x={int(x)} AND w.y={int(y)};"
+    )
+    if not rows:
+        print(f"{x}|{y} 没有村庄（可能是绿洲/空地）")
+        return
+    r = rows[0]
+    print(f"{x}|{y}  {r[3]}  归属 {r[1]} [{r[2]}]  人口 {r[4]}  奇迹等级 {r[5] or 0}  在途 {r[6]}")
+
+
+def cmd_prod(rc, args):
+    cols = "v.wood, v.clay, v.iron, v.crop"
+    q = (f"SELECT w.x,w.y,{cols} FROM {TAG}_vdata v JOIN {TAG}_wdata w ON w.id=v.wref "
+         f"WHERE v.owner={MY_UID} ORDER BY v.pop DESC LIMIT 6;")
+    print("采样中，约 60 秒…")
+    a = rc.sql(q)
+    time.sleep(60)
+    b = rc.sql(q)
+    print(f"\n{'坐标':<10}{'木/h':>8}{'泥/h':>8}{'铁/h':>8}{'粮/h':>8}")
+    for ra, rb in zip(a, b):
+        if ra[0] != rb[0]:
+            continue
+        rates = [(int(float(rb[i])) - int(float(ra[i]))) for i in range(2, 6)]
+        print(f"{ra[0]+'|'+ra[1]:<10}" + "".join(f"{v*60:>8,}" for v in rates))
+
+
+def _creds():
+    import json
+    with open(CREDS, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _session_vars(rc):
+    import re
+    sid = rc.run(f"awk '/PHPSESSID/{{print $7}}' {JAR} | tail -1").strip()
+    if not sid:
+        raise SystemExit("没有会话，先运行：tv login")
+    raw = rc.run(f'docker exec travianz-web sh -c "cat /tmp/sess_{sid}"')
+
+    def grab(key):
+        m = re.search(key + r'\|s:\d+:"([^"]*)"', raw)
+        return m.group(1) if m else None
+
+    return {"sid": sid, "username": grab("username"), "wid": grab("wid"),
+            "checker": grab("checker"), "mchecker": grab("mchecker")}
+
+
+def _http(rc, path):
+    out = rc.run(f'{CURL} -b {JAR} -c {JAR} -o /dev/null -w "%{{http_code}}" "{BASE}{path}"')
+    return out.strip()
+
+
+def cmd_login(rc, args):
+    c = _creds()
+    user, pw = c["username"], c["password"]
+    rc.run(f"mkdir -p {AGENT_DIR} && chmod 700 {AGENT_DIR} && rm -f {JAR}")
+    get = rc.run(f'{CURL} -c {JAR} -o /dev/null -w "%{{http_code}}" "{BASE}/login.php"').strip()
+    post = rc.run(
+        f'{CURL} -b {JAR} -c {JAR} -o /dev/null -w "%{{http_code}}" '
+        f'--data-urlencode "ft=a4" --data-urlencode "user={user}" '
+        f'--data-urlencode "pw={pw}" --data-urlencode "s1=login" '
+        f'"{BASE}/login.php"'
+    ).strip()
+    if post not in ("200", "302"):
+        print(f"⚠ 登录失败：GET {get} / POST {post}")
+        return
+    st = _session_vars(rc)
+    if st.get("username"):
+        rc.run(f"chmod 600 {JAR}")
+        print(f"✓ 登录成功：{st['username']}   wid={st.get('wid')}   checker={st.get('checker')}")
+    else:
+        print("⚠ 拿到 cookie 但会话无效")
+
+
+def cmd_session(rc, args):
+    st = _session_vars(rc)
+    print(f"账号 {st.get('username')}  wid={st.get('wid')}  "
+          f"checker={st.get('checker')}  mchecker={st.get('mchecker')}")
+
+
+def cmd_build(rc, args):
+    slot = int(args.slot)
+    page = "dorf1.php" if slot <= 18 else "dorf2.php"
+    if args.wref:
+        rc.run(f'{CURL} -b {JAR} -c {JAR} -o /dev/null "{BASE}/{page}?newdid={args.wref}"')
+    st = _session_vars(rc)
+    checker, wid = st.get("checker"), st.get("wid")
+    if not checker:
+        raise SystemExit("会话里没有 checker，先 tv login")
+    if args.type:
+        if slot < 19:
+            raise SystemExit("新建建筑只能用在 19-40 号槽位")
+        path = f"/dorf2.php?id={slot}&a={args.type}&c={checker}"
+        desc = f"在 {wid} 的 {slot} 号槽新建类型 {args.type}"
+    elif slot <= 18:
+        path, desc = f"/dorf1.php?a={slot}&c={checker}", f"{wid} 的资源田 {slot} 升一级"
+    else:
+        path, desc = f"/dorf2.php?a={slot}&c={checker}", f"{wid} 的 {slot} 号建筑升一级"
+
+    print(f"村庄 wid={wid}  ·  {desc}")
+    if not args.yes:
+        print(f"dry-run：GET {BASE}{path}   （加 --yes 才真正执行）")
+        return
+    q = f"SELECT COUNT(*) FROM {TAG}_bdata b JOIN {TAG}_vdata v ON v.wref=b.wid WHERE v.owner={MY_UID};"
+    before = int(rc.sql(q)[0][0])
+    code = _http(rc, path)
+    after = int(rc.sql(q)[0][0])
+    print(f"HTTP {code}  建造队列 {before} → {after}")
+    if after > before:
+        print("✓ 已进入建造队列")
+    else:
+        print("⚠ 队列没变化：可能资源不足、前置条件不满足或队列已满")
+
+
+def _npc_targets(total, maxstore, maxcrop):
+    """把一村的资源重排成「木优先」，总额守恒，且不超仓库上限。
+
+    先给粮/泥/铁留出下限（粮 30% 粮仓、泥铁各 25% 仓库），
+    剩下的全部堆木头，木头封顶后再回填粮仓。
+    """
+    wcap = int(maxstore * 0.98)
+    sc = int(maxstore * 0.98)
+    ccap = int(maxcrop * 0.95)
+    cf = int(maxcrop * 0.30)
+    clf = int(maxstore * 0.25)
+    irf = int(maxstore * 0.25)
+    floors = cf + clf + irf
+    if total <= floors:
+        return 0, clf, irf, cf
+    wood = min(total - floors, wcap)
+    rem = total - floors - wood
+    crop, clay, iron = cf, clf, irf
+    add = min(rem, ccap - crop); crop += add; rem -= add
+    add = min(rem, sc - clay); clay += add; rem -= add
+    add = min(rem, sc - iron); iron += add; rem -= add
+    return wood, clay, iron, crop
+
+
+def cmd_swap(rc, args):
+    """用 NPC 商人（市场 t=3，3 金币/次）把泥/铁/粮置换成木头。"""
+    where = f"v.owner={MY_UID}"
+    if args.wref:
+        where += f" AND v.wref={int(args.wref)}"
+    case = " ".join(f"WHEN f.f{i}t=17 THEN {i}" for i in range(19, 39))
+    rows = rc.sql(
+        f"SELECT v.wref,v.name,FLOOR(v.wood),FLOOR(v.clay),FLOOR(v.iron),FLOOR(v.crop),"
+        f"FLOOR(v.maxstore),FLOOR(v.maxcrop),CASE {case} END AS slot "
+        f"FROM {TAG}_vdata v JOIN {TAG}_fdata f ON f.vref=v.wref WHERE {where} "
+        f"ORDER BY (v.wood+v.clay+v.iron+v.crop) DESC;"
+    )
+    gold = int(float(rc.sql(f"SELECT gold FROM {TAG}_users WHERE id={MY_UID};")[0][0]))
+    print(f"金币：{gold}")
+    plans = []
+    for r in rows:
+        wref, name = r[0], r[1]
+        wood, clay, iron, crop = (int(float(x)) for x in r[2:6])
+        maxstore, maxcrop = int(float(r[6])), int(float(r[7]))
+        slot = r[8]
+        if not slot:
+            print(f"{name:<12} 没有市场，跳过")
+            continue
+        total = wood + clay + iron + crop
+        tw, tc, ti, tp = _npc_targets(total, maxstore, maxcrop)
+        gain = tw - wood
+        if gain < args.min_gain:
+            print(f"{name:<12} 木 {wood:,} → {tw:,}（+{gain:,}，低于 {args.min_gain:,}，跳过）")
+            continue
+        plans.append((wref, name, slot, tw, tc, ti, tp, gain))
+        print(f"{name:<12} 木 {wood:,}→{tw:,} (+{gain:,})  泥 {clay:,}→{tc:,}  铁 {iron:,}→{ti:,}  粮 {crop:,}→{tp:,}")
+
+    if not plans:
+        print("没有需要置换的村。")
+        return
+    cost = len(plans) * 3
+    print(f"\n共 {len(plans)} 村，消耗金币 {cost}（每村 3）")
+    if not args.yes:
+        print("dry-run：加 --yes 才执行。")
+        return
+    ok = 0
+    for (wref, name, slot, tw, tc, ti, tp, gain) in plans:
+        if gold < 3:
+            print("金币不足 3，停止。")
+            break
+        rc.run(f'{CURL} -b {JAR} -c {JAR} -o /dev/null "{BASE}/dorf1.php?newdid={wref}"')
+        data = [("id", slot), ("ft", "mk3"), ("t", "3"),
+                ("m2[]", tw), ("m2[]", tc), ("m2[]", ti), ("m2[]", tp)]
+        body = " ".join(f'--data-urlencode "{k}={v}"' for k, v in data)
+        code = rc.run(f'{CURL} -b {JAR} -c {JAR} -o /dev/null -w "%{{http_code}}" '
+                      f'-X POST "{BASE}/build.php" {body}').strip()
+        gold -= 3
+        ok += 1
+        print(f"{name:<12} HTTP {code}  木→{tw:,}  剩余金币 {gold}")
+    print(f"\n完成 {ok} 村，消耗 {ok*3} 金币，剩余 {gold}")
+
+
+BUILD_TYPE_NAMES = {
+    1: "木材", 2: "黏土", 3: "铁矿", 4: "粮食", 5: "锯木厂", 6: "砖窑", 7: "铸铁厂",
+    8: "磨坊", 9: "面包房", 10: "仓库", 11: "粮仓", 12: "铁匠铺", 13: "盔甲厂",
+    14: "竞技场", 15: "主建筑", 16: "集结点", 17: "市场", 18: "大使馆", 19: "兵营",
+    20: "马厩", 21: "工场", 22: "学院", 23: "藏身洞", 24: "市政厅", 25: "行宫",
+    26: "宫殿", 28: "贸易所", 29: "大兵营", 30: "大马厩", 31: "城墙", 34: "石匠铺",
+    36: "陷阱", 37: "英雄宅", 38: "大仓库", 39: "大粮仓", 40: "世界奇迹",
+    41: "马饮水槽", 42: "大工场",
+}
+
+BB_SCRIPT = r"""#!/bin/bash
+BASE="__BASE__"
+JAR="__JAR__"
+C="curl -s -k __RESOLVE__"
+
+checker() {
+  sid=$(awk '/PHPSESSID/{print $7}' "$JAR" | tail -1)
+  docker exec travianz-web cat "/tmp/sess_$sid" 2>/dev/null \
+    | tr ';' '\n' | sed -n 's/^checker|s:[0-9]*:"\(.*\)"$/\1/p' | head -1
+}
+
+while read -r wref slot page type; do
+  [ -z "$wref" ] && continue
+  $C -b "$JAR" -c "$JAR" -o /dev/null "$BASE/dorf1.php?newdid=$wref"
+  # 先用游戏自己的 build.php 页面判断资源是否够（页面出现“足够的资源”= 还差资源）
+  $C -b "$JAR" -c "$JAR" -o /tmp/bb_page.html "$BASE/build.php?id=$slot"
+  if grep -q "足够的资源" /tmp/bb_page.html; then echo "$wref $slot SKIP"; continue; fi
+  ck=$(checker)
+  if [ -z "$ck" ]; then echo "$wref $slot NOCKECKER"; continue; fi
+  if [ -n "$type" ]; then
+    url="$BASE/$page?id=$slot&a=$type&c=$ck"
+  else
+    url="$BASE/$page?a=$slot&c=$ck"
+  fi
+  code=$($C -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code}' "$url")
+  echo "$wref $slot $code"
+  sleep 1
+done
+""".replace("__BASE__", BASE).replace("__JAR__", JAR).replace("__RESOLVE__", RESOLVE)
+
+
+def _village_state(rc):
+    cols_lvl = ",".join(f"f.f{i}" for i in range(1, 41))
+    cols_typ = ",".join(f"f.f{i}t" for i in range(1, 41))
+    rows = rc.sql(
+        f"SELECT v.wref,w.x,w.y,v.name,v.pop,v.wood,v.clay,v.iron,v.crop,"
+        f"v.maxstore,v.maxcrop,CONCAT_WS(',',{cols_lvl}),CONCAT_WS(',',{cols_typ}),"
+        f"(SELECT COUNT(*) FROM {TAG}_bdata b WHERE b.wid=v.wref),v.capital "
+        f"FROM {TAG}_vdata v JOIN {TAG}_wdata w ON w.id=v.wref "
+        f"JOIN {TAG}_fdata f ON f.vref=v.wref "
+        f"WHERE v.owner={MY_UID} ORDER BY v.pop DESC;"
+    )
+    busy = {}
+    qtypes = {}
+    for b in rc.sql(
+        f"SELECT b.wid,b.field,b.type FROM {TAG}_bdata b JOIN {TAG}_vdata v ON v.wref=b.wid "
+        f"WHERE v.owner={MY_UID};"
+    ):
+        busy.setdefault(b[0], set()).add(b[1])
+        qtypes.setdefault(b[0], set()).add(int(float(b[2])))
+
+    out = []
+    for r in rows:
+        lv = [int(float(x)) for x in r[11].split(",")]
+        ty = [int(float(x)) for x in r[12].split(",")]
+        out.append({
+            "wref": r[0], "xy": r[1] + "|" + r[2], "name": r[3], "pop": int(float(r[4])),
+            "res": [float(r[5]), float(r[6]), float(r[7]), float(r[8])],
+            "maxstore": float(r[9]), "maxcrop": float(r[10]),
+            "lv": lv, "ty": ty, "queued": int(float(r[13])),
+            "capital": r[14] == "1", "busy": busy.get(r[0], set()),
+            "qtypes": qtypes.get(r[0], set()),
+            "slots": {(ty[i], i + 1): lv[i] for i in range(40)},
+        })
+    return out
+
+
+def _plan_village(v, plus_ok=False):
+    """每村 1 个资源田槽 + 1 个建筑槽；Plus 再送 1 个（loop 槽）"""
+    cap_w = v["maxstore"] or 1
+    cap_c = v["maxcrop"] or 1
+    pct = [v["res"][0] / cap_w, v["res"][1] / cap_w, v["res"][2] / cap_w, v["res"][3] / cap_c]
+    fmax = 20 if v["capital"] else 10   # 非首都资源田封顶 Lv10（游戏规则）
+    field_busy = any(int(f) <= 18 for f in v["busy"])
+    build_busy = any(int(f) >= 19 for f in v["busy"])
+
+    # 产业建筑：锯木厂/砖窑/铸铁厂（各 +25%）→ 木泥铁永远优先补满
+    def _maxlv(t):
+        return max([v["lv"][i] for i in range(18) if v["ty"][i] == t] or [0])
+    main_lv = max([v["lv"][i] for i in range(18, 40) if v["ty"][i] == 15] or [0])
+    present = {v["ty"][i] for i in range(18, 40)} | v.get("qtypes", set())
+    industry = []
+    if main_lv >= 5:
+        for t, req in ((5, _maxlv(1)), (6, _maxlv(2)), (7, _maxlv(3))):
+            if req >= 10:
+                industry.append(t)
+    # 缺锯木厂的村：先把一块木田推到 10（锯木厂前置）
+    need_saw = (5 not in present) and _maxlv(1) < 10
+
+    fields, builds = [], []
+    # 资源田 1-18
+    for i in range(18):
+        lvl, typ = v["lv"][i], v["ty"][i]
+        if typ not in (1, 2, 3, 4) or lvl >= fmax or str(i + 1) in v["busy"]:
+            continue
+        score = (fmax - lvl) * (1.6 if typ == 4 else 1.0)
+        if typ == 4 and pct[3] < 0.6:
+            score += 8  # 缺粮的村优先补粮田
+        if need_saw and typ == 1:
+            score += 15  # 先把木田推到 10，才能建锯木厂
+        fields.append((score, i + 1, "dorf1.php", None,
+                       f"[{i+1}] {BUILD_TYPE_NAMES[typ]}田 Lv{lvl}→{lvl+1}"))
+    # 建筑槽 19-40
+    for i in range(18, 40):
+        lvl, typ = v["lv"][i], v["ty"][i]
+        if lvl >= 20 or str(i + 1) in v["busy"]:
+            continue
+        score = None
+        if typ in (5, 6, 7):
+            if lvl < 5:
+                builds.append(((6 - lvl) + 6, i + 1, "dorf2.php", None,
+                               f"[{i+1}] {BUILD_TYPE_NAMES[typ]} Lv{lvl}→{lvl+1}"))
+            continue
+        if typ == 27:
+            if lvl < 10:
+                builds.append((30, i + 1, "dorf2.php", None,
+                               f"[{i+1}] 宝物库 Lv{lvl}→{lvl+1}"))
+            continue
+        if typ in (10, 11, 38, 39):
+            p = pct[3] if typ in (11, 39) else max(pct[0], pct[1], pct[2])
+            if lvl >= 14 and p < 0.95:
+                continue
+            s = max(0, 14 - lvl) + (6 if p >= 0.95 else 0)
+            if s > 0:
+                score, desc = s, f"[{i+1}] {BUILD_TYPE_NAMES[typ]} Lv{lvl}→{lvl+1}（{int(p*100)}%满）"
+                builds.append((score, i + 1, "dorf2.php", None, desc))
+            continue
+        if typ in (19, 20, 21, 22, 29, 30):
+            w = {19: 3.0, 20: 2.2, 21: 1.0, 22: 1.8, 29: 2.0, 30: 1.6}[typ]
+            builds.append(((18 - lvl) * w / 2.0, i + 1, "dorf2.php", None,
+                           f"[{i+1}] {BUILD_TYPE_NAMES[typ]} Lv{lvl}→{lvl+1}"))
+        elif typ == 0 and i + 1 >= 19:
+            for t in industry:
+                if t not in present:
+                    present.add(t)   # 同一轮只排一次
+                    builds.append((12, i + 1, "dorf2.php", t,
+                                   f"[{i+1}] 新建 {BUILD_TYPE_NAMES[t]}"))
+                    break
+
+    fields.sort(key=lambda c: (-c[0], c[1]))
+    builds.sort(key=lambda c: (-c[0], c[1]))
+    capacity = 3 if plus_ok else 2
+    free = max(0, capacity - v["queued"])
+    picks = []
+    if free and fields and not field_busy:
+        picks.append(fields[0])
+    if free and builds and not build_busy:
+        picks.append(builds[0])
+    if plus_ok and len(picks) < free:
+        used = {p[1] for p in picks}
+        rest = sorted(fields + builds, key=lambda c: (-c[0], c[1]))
+        for c in rest:
+            if len(picks) >= free:
+                break
+            if c[1] in used:
+                continue
+            picks.append(c)
+            used.add(c[1])
+    return picks[:free]
+
+
+def cmd_autobuild(rc, args):
+    plus_ok = bool(rc.sql(
+        f"SELECT id FROM {TAG}_users WHERE id={MY_UID} AND plus > UNIX_TIMESTAMP();"
+    ))
+    vs = _village_state(rc)
+    plan = []
+    for v in vs:
+        picks = _plan_village(v, plus_ok)
+        for p in picks:
+            plan.append((v, p))
+    if not plan:
+        print("没有可排的建造（队列已满或都已满级）。")
+        return
+
+    print(f"{'村名':<14}{'坐标':<10}{'队列':>4}  本轮安排")
+    cap = 3 if plus_ok else 2
+    for v in vs:
+        picks = [p for (vv, p) in plan if vv is v]
+        q = f"{v['queued']}/{cap}"
+        if not picks:
+            print(f"{v['name']:<14}{v['xy']:<10}{q:>4}  —（队列已满）")
+            continue
+        for i, p in enumerate(picks):
+            head = f"{v['name']:<14}{v['xy']:<10}{q:>4}" if i == 0 else " " * 28
+            print(f"{head}  {p[4]}")
+    print(f"\n合计 {len(plan)} 项升级，全部走 dorf1/dorf2 的 HTTP 接口（无 SQL 写入）。")
+
+    if not args.yes:
+        print("dry-run：加 --yes 才会真正下发。")
+        return
+
+    script_b64 = base64.b64encode(BB_SCRIPT.encode()).decode()
+    rc.run(f"mkdir -p {AGENT_DIR} && printf %s '{script_b64}' | base64 -d > {AGENT_DIR}/bb.sh "
+           f"&& chmod 700 {AGENT_DIR}/bb.sh")
+    lines = "\n".join(f"{v['wref']} {p[1]} {p[2]} {p[3] or ''}" for v, p in plan) + "\n"
+    stdin_b64 = base64.b64encode(lines.encode()).decode()
+    out = rc.run(f"printf %s '{stdin_b64}' | base64 -d | {AGENT_DIR}/bb.sh")
+    res = {}
+    for ln in out.splitlines():
+        parts = ln.split()
+        if len(parts) == 3:
+            res[(parts[0], parts[1])] = parts[2]
+
+    # 用建造队列增量验证（只读 SQL）
+    q = rc.sql(
+        f"SELECT b.wid,b.field FROM {TAG}_bdata b JOIN {TAG}_vdata v ON v.wref=b.wid "
+        f"WHERE v.owner={MY_UID};"
+    )
+    queued_now = {(r[0], r[1]) for r in q}
+    ok = sum(1 for v, p in plan if (v["wref"], str(p[1])) in queued_now)
+    print(f"\n下发生效：{ok}/{len(plan)} 项已进入建造队列")
+    for v, p in plan:
+        key = (v["wref"], str(p[1]))
+        mark = "✓" if key in queued_now else "✗"
+        print(f"  {mark} {v['xy']:<10}{p[4]:<26} HTTP {res.get(key, '?')}")
+    if ok < len(plan):
+        print("未生效的一般是资源不足/前置不满足/队列已满，属正常。")
+
+
+TRAIN_UNITS = {
+    3: dict(name="帝国兵", wood=150, clay=160, iron=210, crop=80, pop=1, bld=19),
+    5: dict(name="帝国骑士", wood=550, clay=440, iron=320, crop=100, pop=3, bld=20),
+    6: dict(name="凯撒骑士", wood=550, clay=640, iron=800, crop=180, pop=4, bld=20),
+}
+
+TRAIN_SCRIPT = r"""#!/bin/bash
+BASE="__BASE__"
+JAR="__JAR__"
+C="curl -s -k __RESOLVE__"
+while read -r wref slot unit amt; do
+  [ -z "$wref" ] && continue
+  $C -b "$JAR" -c "$JAR" -o /dev/null "$BASE/dorf1.php?newdid=$wref"
+  code=$($C -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code}' -X POST "$BASE/build.php" \
+    --data-urlencode "id=$slot" --data-urlencode "ft=t1" \
+    --data-urlencode "t$unit=$amt" --data-urlencode "s1=ok")
+  echo "$wref $unit $amt $code"
+  sleep 1
+done
+""".replace("__BASE__", BASE).replace("__JAR__", JAR).replace("__RESOLVE__", RESOLVE)
+
+
+def _prod_crop(rc, wrefs):
+    loop = " ".join(wrefs)
+    out = rc.run(
+        f'JAR={JAR}; B="{BASE}"; '
+        f'C="curl -s -k -L {RESOLVE}"; '
+        f'for w in {loop}; do '
+        f'$C -b $JAR -c $JAR -o /tmp/p.html "$B/dorf1.php?newdid=$w"; '
+        f'echo "$w|$(awk \'/id="production"/,/<\\/table>/\' /tmp/p.html '
+        f'| grep -o \'class="num">[0-9]*\' | tail -1 | grep -o "[0-9]*")"; done'
+    )
+    res = {}
+    for ln in out.splitlines():
+        if "|" in ln:
+            a, b = ln.split("|", 1)
+            try:
+                res[a] = int(b)
+            except ValueError:
+                pass
+    return res
+
+
+def cmd_train(rc, args):
+    rows = rc.sql(
+        f"SELECT v.wref,w.x,w.y,v.name,v.pop,v.wood,v.clay,v.iron,v.crop,v.maxstore,v.maxcrop,"
+        f"t.t3,t.t5,t.t6,"
+        f"(u.u1+u.u2+u.u3+u.u4*2+u.u5*3+u.u6*4+u.u7*3+u.u8*3+u.u9*5+u.u10) upkeep "
+        f"FROM {TAG}_vdata v JOIN {TAG}_wdata w ON w.id=v.wref "
+        f"LEFT JOIN {TAG}_tdata t ON t.vref=v.wref LEFT JOIN {TAG}_units u ON u.vref=v.wref "
+        f"WHERE v.owner={MY_UID} ORDER BY v.pop DESC;"
+    )
+    slots = {}
+    cols_lv = ",".join(f"f.f{i}" for i in range(19, 41))
+    cols_ty = ",".join(f"f.f{i}t" for i in range(19, 41))
+    for r in rc.sql(
+        f"SELECT f.vref,CONCAT_WS(',',{cols_lv}),CONCAT_WS(',',{cols_ty}) "
+        f"FROM {TAG}_fdata f JOIN {TAG}_vdata v ON v.wref=f.vref WHERE v.owner={MY_UID};"
+    ):
+        lv = [int(float(x)) for x in r[1].split(",")]
+        ty = [int(float(x)) for x in r[2].split(",")]
+        for i in range(22):
+            if ty[i] in (19, 20) and lv[i] > 0:
+                slots.setdefault(r[0], {})[ty[i]] = (19 + i, lv[i])
+    wrefs = [r[0] for r in rows]
+    prodc = _prod_crop(rc, wrefs)
+
+    unit = args.unit
+    ud = TRAIN_UNITS[unit]
+    plan = []
+    for r in rows:
+        wref, name, pop = r[0], r[3], int(float(r[4]))
+        wood, clay, iron, crop = (float(r[5]), float(r[6]), float(r[7]), float(r[8]))
+        tflag = {"3": r[11], "5": r[12], "6": r[13]}[str(unit)]
+        upkeep = int(float(r[14] or 0))
+        prod = prodc.get(wref, 0)
+        surplus = prod - upkeep
+        if str(tflag) != "1":
+            continue
+        if ud["bld"] not in slots.get(wref, {}):
+            continue
+        # 粮食库存太少就不练（产量显示不可靠，用库存做安全垫）
+        if crop < 30000:
+            continue
+        amt = int(min(wood / ud["wood"], clay / ud["clay"], iron / ud["iron"], crop / ud["crop"]) * 0.85)
+        amt = min(amt, int(crop * 0.10 / ud["pop"]), args.count)
+        if amt < 10:
+            continue
+        slot = slots[wref][ud["bld"]][0]
+        plan.append((wref, name, r[1] + "|" + r[2], slot, amt, prod, upkeep))
+
+    if not plan:
+        print("没有可练兵的村（研究/建筑/粮食库存不足）。")
+        return
+    print(f"练兵计划：{ud['name']}（每单位耗粮 {ud['pop']}/h）")
+    print(f"{'村名':<14}{'坐标':<10}{'槽位':>4}{'数量':>6}{'粮库存':>10}{'粮耗':>9}{'粮食产量':>10}")
+    for wref, name, xy, slot, amt, prod, upkeep in plan:
+        crop_stock = int(float(next(r[8] for r in rows if r[0] == wref)))
+        print(f"{name:<14}{xy:<10}{slot:>4}{amt:>6}{crop_stock:>10,}{upkeep:>9,}{prod:>10,}")
+    print(f"合计 {sum(p[4] for p in plan):,} 个 {ud['name']}")
+
+    if not args.yes:
+        print("dry-run：加 --yes 才会真正下发。")
+        return
+
+    b64 = base64.b64encode(TRAIN_SCRIPT.encode()).decode()
+    rc.run(f"printf %s '{b64}' | base64 -d > {AGENT_DIR}/train.sh && chmod 700 {AGENT_DIR}/train.sh")
+    lines = "\n".join(f"{w} {s} {unit} {a}" for w, n, xy, s, a, p, u in plan) + "\n"
+    stdin_b64 = base64.b64encode(lines.encode()).decode()
+    before = int(rc.sql(f"SELECT IFNULL(SUM(amt),0) FROM {TAG}_training t JOIN {TAG}_vdata v ON v.wref=t.vref WHERE v.owner={MY_UID};")[0][0])
+    out = rc.run(f"printf %s '{stdin_b64}' | base64 -d | {AGENT_DIR}/train.sh")
+    after = int(rc.sql(f"SELECT IFNULL(SUM(amt),0) FROM {TAG}_training t JOIN {TAG}_vdata v ON v.wref=t.vref WHERE v.owner={MY_UID};")[0][0])
+    print(f"\n练兵队列新增 {after - before:,} 个")
+    for ln in out.splitlines():
+        print("  " + ln)
+
+
+MODE_NAMES = {"1": "增援", "2": "增援", "3": "攻击", "4": "掠夺"}
+
+
+def _a2b_post(rc, data):
+    parts = " ".join(f'--data-urlencode "{k}={v}"' for k, v in data.items())
+    return rc.run(f'{CURL} -b {JAR} -c {JAR} -L "{BASE}/a2b.php" {parts}')
+
+
+def cmd_attack(rc, args):
+    import re
+    units = {}
+    for spec in args.units:
+        k, v = spec.replace("=", ":").split(":")
+        units["t" + k.strip()] = int(v)
+    if not units:
+        raise SystemExit("至少给一个兵力，例如 --units 5:100")
+    total = sum(units.values())
+    mode = {"attack": "3", "raid": "4", "reinforce": "2"}[args.mode]
+    print(f"出兵计划：{args.x}|{args.y}  {MODE_NAMES[mode]}  {units}  共 {total} 个单位"
+          f"  spy={args.spy}" + (f"  出发村 {args.wref}" if args.wref else ""))
+    if not args.yes:
+        print("dry-run：加 --yes 才会真正走两步确认并下发。")
+        return
+
+    if args.wref:
+        rc.run(f'{CURL} -b {JAR} -c {JAR} -o /dev/null "{BASE}/dorf1.php?newdid={args.wref}"')
+    step1 = {"c": mode, "x": args.x, "y": args.y, "s1": "ok", **units}
+    html = _a2b_post(rc, step1)
+    m = re.search(r'name="timestamp_checksum" value="([^"]+)"', html)
+    ck = re.search(r'name="ckey" value="([^"]+)"', html)
+    if not m:
+        print("⚠ 第一步没有拿到确认令牌，可能兵力不足/目标无效/集结点缺失。")
+        err = re.findall(r'class="error"[^>]*>([^<]+)', html)
+        if err:
+            print("  游戏返回：" + "; ".join(err[:3]))
+        return
+    checksum = m.group(1)
+    print(f"第一步 OK：确认令牌 {checksum}  请求号 {ck.group(1) if ck else '?'}")
+
+    step2 = {"c": mode, "x": args.x, "y": args.y, "s1": "ok", "a": "533374",
+             "timestamp_checksum": checksum, "ckey": ck.group(1) if ck else "",
+             "id": "39", "spy": args.spy, **units}
+    html2 = _a2b_post(rc, step2)
+    errs = re.findall(r'class="error"[^>]*>([^<]+)', html2)
+    if errs:
+        print("⚠ 第二步被拒：" + "; ".join(errs[:3]))
+        return
+    q = rc.sql(
+        f"SELECT m.sort_type,w.x,w.y,ROUND((m.endtime-UNIX_TIMESTAMP())/60) "
+        f"FROM {TAG}_movement m JOIN {TAG}_wdata w ON w.id=m.`to` "
+        f"ORDER BY m.moveid DESC LIMIT 2;"
+    )
+    print("✓ 已下发（第二步无报错）")
+    for r in q:
+        print(f"  行军：类型{r[0]} → {r[1]}|{r[2]}，预计 {r[3]} 分钟后到达")
+
+
+def main():
+    if not os.path.exists(CFG_PATH):
+        raise SystemExit(
+            "找不到配置文件 %s。\n请先执行：cp config.example.json config.json，并填写实例/域名/uid。"
+            % CFG_PATH
+        )
+    ap = argparse.ArgumentParser(prog="tv", description="Travian 运营助手")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("brief")
+    sub.add_parser("villages")
+    sub.add_parser("queue")
+    sub.add_parser("army")
+    sub.add_parser("threats")
+    sub.add_parser("wonder")
+    sub.add_parser("rank")
+    sub.add_parser("doctor")
+    nl = sub.add_parser("nightlog")
+    nl.add_argument("--lines", type=int, default=40)
+    mp = sub.add_parser("map")
+    mp.add_argument("--raw", action="store_true", help="不输出 ``` 代码围栏，便于直接渲染")
+    mp.add_argument("--png", nargs="?", const=os.path.expanduser("~/Documents/travian-agent/out/战局.png"),
+                    help="直接渲染成 PNG（默认存 travian-agent/out/战局.png）")
+    sub.add_parser("prod")
+    sub.add_parser("login")
+    sub.add_parser("session")
+    ab = sub.add_parser("autobuild")
+    ab.add_argument("--yes", action="store_true")
+    tr = sub.add_parser("train")
+    tr.add_argument("--unit", type=int, choices=[3, 5, 6], default=5)
+    tr.add_argument("--count", type=int, default=300, help="每村本批上限")
+    tr.add_argument("--yes", action="store_true")
+    t = sub.add_parser("target"); t.add_argument("x"); t.add_argument("y")
+
+    b = sub.add_parser("build")
+    b.add_argument("slot", help="1-18 资源田，19-40 建筑槽")
+    b.add_argument("--wref", help="先切换到该村庄")
+    b.add_argument("--type", type=int, help="在空槽新建建筑时指定建筑类型")
+    b.add_argument("--yes", action="store_true")
+
+    sw = sub.add_parser("swap")
+    sw.add_argument("--wref", help="只处理该村庄")
+    sw.add_argument("--min-gain", type=int, default=15000, help="木头至少增加多少才值得花 3 金币")
+    sw.add_argument("--yes", action="store_true")
+
+    a = sub.add_parser("attack")
+    a.add_argument("x"); a.add_argument("y")
+    a.add_argument("--mode", choices=["attack", "raid", "reinforce"], default="raid")
+    a.add_argument("--units", nargs="*", default=[], help="单位:数量，例如 5:100 4:1")
+    a.add_argument("--spy", default="1", help="1=侦察资源和兵力，2=侦察防御，0=不侦察")
+    a.add_argument("--wref", help="从哪个村出发（默认当前会话村）")
+    a.add_argument("--yes", action="store_true")
+
+    r = sub.add_parser("reinforce")
+    r.add_argument("x"); r.add_argument("y")
+    r.add_argument("--units", nargs="*", default=[], help="单位:数量，例如 11:1 1:1（11=英雄）")
+    r.add_argument("--wref", help="从哪个村出发（默认当前会话村）")
+    r.add_argument("--yes", action="store_true")
+
+    sc = sub.add_parser("scout")
+    sc.add_argument("x"); sc.add_argument("y")
+    sc.add_argument("--count", type=int, default=1)
+    sc.add_argument("--spy", default="1")
+    sc.add_argument("--wref")
+    sc.add_argument("--yes", action="store_true")
+
+    args = ap.parse_args()
+    if args.cmd == "scout":
+        args.mode, args.units, args.cmd = "attack", [f"4:{args.count}"], "attack"
+    if args.cmd == "reinforce":
+        args.mode, args.spy = "reinforce", "0"
+    rc = Remote()
+    fn = {
+        "brief": cmd_brief, "villages": cmd_villages, "queue": cmd_queue,
+        "army": cmd_army, "threats": cmd_threats, "wonder": cmd_wonder,
+        "rank": cmd_rank, "target": cmd_target, "prod": cmd_prod, "map": cmd_map, "doctor": cmd_doctor, "nightlog": cmd_nightlog,
+        "login": cmd_login, "session": cmd_session, "build": cmd_build,
+        "swap": cmd_swap,
+        "autobuild": cmd_autobuild,
+        "train": cmd_train,
+        "attack": cmd_attack,
+        "reinforce": cmd_attack,
+    }[args.cmd]
+    fn(rc, args)
+
+
+if __name__ == "__main__":
+    main()

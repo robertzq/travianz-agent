@@ -1,0 +1,27 @@
+---
+title: MM-DD 战局总览 · 示例
+---
+%%{init: {"flowchart": {"wrappingWidth": 300, "nodeSpacing": 45, "rankSpacing": 55}}}%%
+flowchart TB
+  classDef me fill:#1f7a4d,color:#fff,stroke:#0d4d2f
+  classDef rival fill:#7a1f1f,color:#fff
+  classDef dormant fill:#4a4a4a,color:#cfcfcf,stroke-dasharray: 4 3
+  classDef prize fill:#b8912b,color:#111
+  classDef gear fill:#1d3f6e,color:#fff
+  subgraph RIVAL["对手"]
+    R0["对手A · 联盟A<br/>22 村 · 12,473 人口<br/>34,480 兵<br/>🟢 活跃"]:::rival
+    R1["对手B<br/>16 村 · 12,182 人口<br/>27,733 兵<br/>⏸ 56 天未登录"]:::dormant
+    R2["对手C · 联盟A<br/>17 村 · 9,511 人口<br/>0 兵<br/>🟢 活跃"]:::rival
+  end
+  subgraph MINE["我方 · YourAccount"]
+    ME["12 村 · 7,833 人口<br/>现役 29,085 兵 + 在训 800<br/>= 29,885"]:::me
+    Q["建造队列 13 项<br/>练兵 800 个"]:::gear
+    RES["2 个村资源 ≥93%<br/>全部转成兵力"]:::gear
+  end
+  N["娜塔族 11 座 Lv0 奇迹村<br/>最近侦察 xx/yy"]:::prize
+  W["对手A 奇迹村（xx,yy）<br/>Lv 79/100 · 停摆"]:::rival
+  R0 -. "守着一座不动的 79 级" .-> W
+  RES --> Q --> ME
+  ME == "兵力 29,885 已超对手B 的 27,733" ==> R1
+  ME -. "还差 4,595 兵追平对手A" .-> R0
+  ME -. "奇迹：先抢 Lv0 跳板" .-> N

@@ -1,0 +1,15 @@
+{
+  "instance_id": "i-xxxxxxxxxxxxxxxx",
+  "region": "cn-hangzhou",
+  "accesskey_csv": "~/Documents/aliyun_access/.config/AccessKey.csv",
+  "account_json": "~/Documents/travian-agent/.config/account.json",
+  "database": "travian",
+  "table_prefix": "s4343",
+  "my_uid": 7,
+  "account_name": "YourAccount",
+  "travian_base": "https://travian.example.com",
+  "travian_host": "travian.example.com",
+  "travian_resolve_ip": "127.0.0.1",
+  "agent_dir": "/data/travian-agent",
+  "proxy": "http://127.0.0.1:3128"
+}

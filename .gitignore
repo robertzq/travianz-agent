@@ -1,0 +1,11 @@
+.DS_Store
+.config/
+config.json
+*.local.json
+cookies.txt
+out/
+reports/
+auto_raid_28197.sh
+STRATEGY.md
+__pycache__/
+*.pyc
