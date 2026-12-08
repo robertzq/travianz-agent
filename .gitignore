@@ -13,3 +13,4 @@ STRATEGY.md
 backup/
 __pycache__/
 *.pyc
+viz/data.js
