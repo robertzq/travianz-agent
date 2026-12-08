@@ -1,11 +1,15 @@
 .DS_Store
 .config/
 config.json
+config.fish.json
+config.lucky.json
+config.zhazha.json
 *.local.json
 cookies.txt
 out/
 reports/
 auto_raid_28197.sh
 STRATEGY.md
+backup/
 __pycache__/
 *.pyc
