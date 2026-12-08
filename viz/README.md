@@ -59,16 +59,22 @@ python3 viz/build_data.py out/data.json
 | 蓝色 `#5b8def` | 武安君（非攻击目标） |
 | 灰蓝 `#8b9bb4` | Istanbul（非攻击目标） |
 
-## 部署到服务器（未做，仅方案）
+## 已部署
 
-页面是纯静态的：`index.html` + `style.css` + `app.js` + `data.js`。浏览器端渲染，服务器不查游戏数据库，也不会像 PHP 页面那样每次请求都跑 `Automation.php`。
-
-推荐做法：
+- 地址：<https://www.rbthusky.cn/trstatus/>
+- 静态目录：`/data/profile/trstatus/`
+- nginx：`/etc/nginx/conf.d/default.conf` 里的 `location /trstatus/`
+  - 开启 gzip（`data.js` 115 KB → 约 35 KB）
+  - `Cache-Control: no-cache`（每次打开重新验证）
+  - `X-Robots-Tag: noindex, nofollow` + 页面 `<meta name="robots">`
+- 数据刷新：服务器 cron 每小时 :05 运行
 
 ```text
-cron: 每小时 :05  python3 /data/travian-agent/export_viz.py
-      → 生成 /data/travian-agent/viz/data.js（或 JSON）
-nginx: location /viz/ { alias /data/travian-agent/viz/; }
+5 * * * * /usr/bin/flock -n /var/lock/travian-viz.lock   /usr/bin/python3 /data/travian-agent/export_viz.py   >> /data/travian-agent/export_viz.log 2>&1
 ```
 
-页面只在打开时读一次 `data.js`，之后不轮询；刷新数据靠重新生成静态文件。这样对 CPU 最友好。
+`export_viz.py` 会同时更新 `out/situation.json` 和 `/data/profile/trstatus/data.js`，写临时文件后原子替换，刷新时不会读到半截文件。
+
+页面只在打开时读一次 `data.js`，之后不轮询；对 CPU 很友好。`units` 只导出 201 个村庄（不再包含绿洲/Nature 的 4000 多行），原始快照从 442 KB 降到 115 KB。
+
+> 注意：这个地址是公开的，页面里包含兵力、坐标和奇迹计划。如果只想自己看，可以在 nginx 的 `location /trstatus/` 里加 HTTP Basic Auth。

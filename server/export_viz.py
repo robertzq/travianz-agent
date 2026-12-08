@@ -7,6 +7,7 @@
 不写任何游戏表。
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -68,12 +69,15 @@ for r in vs:
         "res": ints(r[11:15]), "maxstore": int(num(r[15])), "maxcrop": int(num(r[16])),
     })
 out["villages"] = villages
+village_ids = {v["id"] for v in villages}
 
 # ---- 驻军（u1..u10 玩家，u41..u50 娜塔族）
 us = sql("SELECT vref," + ",".join("u%d" % i for i in range(1, 11)) +
          "," + ",".join("u%d" % i for i in range(41, 51)) + ",hero FROM %sunits;" % TAG)
 units = {}
 for r in us:
+    if int(r[0]) not in village_ids:
+        continue      # 绿洲 / Nature 的行不需要
     units[r[0]] = {"troops": ints(r[1:11]), "natar": ints(r[11:21]), "hero": int(num(r[21]))}
 out["units"] = units
 
@@ -139,4 +143,16 @@ out["now"] = int(time.time())
 
 with open("/data/travian-agent/out/situation.json", "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+
+# 同步生成静态页数据，写临时文件后原子替换，避免访问到半截 data.js
+static_dir = "/data/profile/trstatus"
+try:
+    os.makedirs(static_dir, exist_ok=True)
+    tmp = os.path.join(static_dir, ".data.js.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("window.DATA=" + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    os.replace(tmp, os.path.join(static_dir, "data.js"))
+except Exception as exc:
+    print("warn: failed to write data.js:", exc, file=sys.stderr)
+
 print("ok", {k: (len(v) if hasattr(v, "__len__") else v) for k, v in out.items()})
