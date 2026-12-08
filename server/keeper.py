@@ -563,15 +563,17 @@ def situation_lines():
         nat = sql("SELECT COUNT(*),IFNULL(SUM(x.u41+x.u42+x.u43+x.u44+x.u45+x.u46+x.u47+x.u48+x.u49+x.u50),0) "
                   "FROM %s_vdata v JOIN %s_fdata f ON f.vref=v.wref LEFT JOIN %s_units x ON x.vref=v.wref "
                   "WHERE v.owner=3 AND f.f99t=40;" % (TAG, TAG, TAG))[0]
-        out.append("娜塔族：%s 座奇迹村全 Lv0，守军合计 %s 万；11 张图纸在娜塔族手里" %
-                   (nat[0], format(int(float(nat[1])) // 10000, ",")))
-        art = sql("SELECT COUNT(*) FROM %s_artefacts WHERE owner=%d;" % (TAG, MY_UID))[0][0]
+        nat_art = sql("SELECT COUNT(*) FROM %s_artefacts WHERE owner=3 AND type=11;" % TAG)[0][0]
+        out.append("娜塔族：%s 座奇迹村全 Lv0，守军合计 %s 万；手里还有 %s 张图纸" %
+                   (nat[0], format(int(float(nat[1])) // 10000, ","), nat_art))
+        art = sql("SELECT COUNT(*),IFNULL(SUM(active=1),0) FROM %s_artefacts "
+                  "WHERE owner=%d AND type=11;" % (TAG, MY_UID))[0]
         ww = sql("SELECT IFNULL(MAX(f.f99),0) FROM %s_fdata f JOIN %s_vdata v ON v.wref=f.vref "
                  "WHERE v.owner=%d AND f.f99t=40;" % (TAG, TAG, MY_UID))[0][0]
         dfd = sql("SELECT IFNULL(SUM(x.u2+x.u6),0) FROM %s_units x JOIN %s_vdata v ON v.wref=x.vref "
                   "WHERE v.owner=%d;" % (TAG, TAG, MY_UID))[0][0]
-        out.append("我们：图纸 %s 张，奇迹 Lv%s，防御向 %s 兵" %
-                   (art, int(float(ww)), format(int(float(dfd)), ",")))
+        out.append("我们：图纸 %s 张（已激活 %s），奇迹 Lv%s，防御向 %s 兵" %
+                   (art[0], art[1], int(float(ww)), format(int(float(dfd)), ",")))
         opp = sql("SELECT u.username,"
                   "(SELECT COUNT(*) FROM %s_vdata v WHERE v.owner=u.id),"
                   "(SELECT IFNULL(SUM(x.u1+x.u2+x.u3+x.u4+x.u5+x.u6+x.u7+x.u8+x.u9+x.u10),0) "
