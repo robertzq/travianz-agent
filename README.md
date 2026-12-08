@@ -23,6 +23,7 @@
    - [7.4 服务器端目录](#74-服务器端目录)
    - [7.5 邮件通知](#75-邮件通知)
    - [7.6 OpenCode Skill 配置](#76-opencode-skill-配置)
+   - [7.7 关联到 GitHub 仓库](#77-关联到-github-仓库)
 8. [命令用法](#8-命令用法)
 9. [夜间值班 keeper](#9-夜间值班-keeper)
 10. [每日高阶局势图 / 自动化](#10-每日高阶局势图--自动化)
@@ -317,6 +318,32 @@ ln -sfn ../travian-agent/travian-ops .opencode/skills/travian-ops
 - 新建会话或重启 OpenCode 后生效；
 - Skill 里会引用 `STRATEGY.md`（战略手册）。把 `docs/STRATEGY.example.md` 复制成 `STRATEGY.md`，按自己的服改；
 - 权限分级写在 Skill/STRATEGY 里：**L1 只读**、**L2 建造/练兵**、**L3 出兵/花金币/大规模调兵必须先问主人**。
+
+### 7.7 关联到 GitHub 仓库
+
+如果仓库是新建的空仓库（**不要**勾选自动生成 README），在本地工程目录执行：
+
+```bash
+cd travian-agent
+git init -b main
+git add -A
+git commit -m "init: travian-agent"
+git remote add origin https://github.com/<你的用户名>/travianz-agent.git
+git push -u origin main
+```
+
+认证方式二选一：
+
+- **HTTPS + Token**：GitHub → Settings → Developer settings → Personal access tokens，生成 `repo` 权限 token；push 时用户名填 GitHub 用户名，密码填 token。macOS 可缓存：
+  ```bash
+  git config credential.helper osxkeychain
+  ```
+- **SSH**：把 `~/.ssh/id_ed25519.pub` 加到 GitHub → Settings → SSH keys，然后：
+  ```bash
+  git remote set-url origin git@github.com:<你的用户名>/travianz-agent.git
+  ```
+
+> 如果仓库已经有内容（比如自动生成了 README），先 `git pull --rebase origin main` 再 push。
 
 ---
 
