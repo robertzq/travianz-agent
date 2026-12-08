@@ -50,6 +50,7 @@ MY_UID = int(CFG.get("my_uid", 7))
 GOLD_FINISH = bool(CFG.get("gold_finish", True))
 GOLD_FINISH_MIN = int(float(CFG.get("gold_finish_min_minutes", 10))) * 60
 GOLD_RESERVE = int(CFG.get("gold_reserve", 300))
+GOLD_ALERT = int(CFG.get("gold_alert", 100))
 
 BUILD_NAMES = {1: "木材", 2: "黏土", 3: "铁矿", 4: "粮食", 5: "锯木厂", 6: "砖窑", 7: "铸铁厂",
                8: "磨坊", 9: "面包房", 10: "仓库", 11: "粮仓",
@@ -690,6 +691,12 @@ def main():
                 % (b_ok, b_skip, g_ok, g_spent, t_ok, s_ok))
         else:
             log("体检异常，跳过建造/练兵")
+
+        gold = int(float(sql("SELECT gold FROM %s_users WHERE id=%d;" % (TAG, MY_UID))[0][0]))
+        if gold <= GOLD_ALERT:
+            alert(st, "gold_low", "[Travian][警报] 金币不足",
+                  "当前金币 %d，已到预警线 %d。\n自动建造/置换按保留线已停下，请决定是否补充。"
+                  % (gold, GOLD_ALERT))
         daily_report(st)
     except Exception as e:
         log("异常：%s" % e)

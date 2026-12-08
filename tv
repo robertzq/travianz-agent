@@ -795,6 +795,14 @@ def cmd_swap(rc, args):
     )
     gold = int(float(rc.sql(f"SELECT gold FROM {TAG}_users WHERE id={MY_UID};")[0][0]))
     print(f"金币：{gold}")
+    plan_targets = None
+    if args.plan:
+        if not args.wref:
+            raise SystemExit("--plan 必须和 --wref 一起用")
+        parts = [int(x) for x in args.plan.replace(" ", "").split(",")]
+        if len(parts) != 4:
+            raise SystemExit("--plan 格式：木,泥,铁,粮（四个整数）")
+        plan_targets = parts
     plans = []
     for r in rows:
         wref, name = r[0], r[1]
@@ -805,6 +813,15 @@ def cmd_swap(rc, args):
             print(f"{name:<12} 没有市场，跳过")
             continue
         total = wood + clay + iron + crop
+        if plan_targets:
+            tw, tc, ti, tp = plan_targets
+            if sum(plan_targets) > total:
+                raise SystemExit(f"{name} 目标总量 {sum(plan_targets):,} 超过现有 {total:,}")
+            gain = tw - wood
+            plans.append((wref, name, slot, tw, tc, ti, tp, gain))
+            print(f"{name:<12} 按指定目标：木 {wood:,}→{tw:,}  泥 {clay:,}→{tc:,}  "
+                  f"铁 {iron:,}→{ti:,}  粮 {crop:,}→{tp:,}")
+            continue
         tw, tc, ti, tp = _npc_targets(total, maxstore, maxcrop)
         gain = tw - wood
         if gain < args.min_gain:
@@ -1193,9 +1210,121 @@ def cmd_train(rc, args):
 MODE_NAMES = {"1": "增援", "2": "增援", "3": "攻击", "4": "掠夺"}
 
 
+def _building_slot(rc, wref, btype):
+    """返回某村某类建筑的槽位（19-40），没有则 None。"""
+    cols_t = ",".join(f"f.f{i}t" for i in range(19, 41))
+    cols_l = ",".join(f"f.f{i}" for i in range(19, 41))
+    r = rc.sql(f"SELECT CONCAT_WS(',',{cols_t}),CONCAT_WS(',',{cols_l}) "
+               f"FROM {TAG}_fdata f WHERE f.vref={int(wref)};")
+    if not r:
+        return None
+    ty = [int(float(x)) for x in r[0][0].split(",")]
+    lv = [int(float(x)) for x in r[0][1].split(",")]
+    for i, (t, l) in enumerate(zip(ty, lv)):
+        if t == btype and l > 0:
+            return 19 + i
+    return None
+
+
+def cmd_send(rc, args):
+    """市场运资源到自己的另一个村（build.php ft=mk1，不花金币）。"""
+    import re
+
+    src, dst = int(args.src), int(args.dst)
+    amounts = [args.wood, args.clay, args.iron, args.crop]
+    if sum(amounts) <= 0:
+        raise SystemExit("至少给一种资源，例如 --clay 18000")
+    if dst == src:
+        raise SystemExit("目标村不能是出发村")
+    slot = _building_slot(rc, src, 17)
+    if not slot:
+        raise SystemExit(f"村 {src} 没有市场")
+    rows = rc.sql(f"SELECT v.wref,v.name,w.x,w.y,v.wood,v.clay,v.iron,v.crop FROM {TAG}_vdata v "
+                  f"JOIN {TAG}_wdata w ON w.id=v.wref WHERE v.wref IN ({src},{dst});")
+    s = [r for r in rows if str(r[0]) == str(src)][0]
+    d = [r for r in rows if str(r[0]) == str(dst)][0]
+    print(f"{s[1]}({s[2]}|{s[3]}) → {d[1]}({d[2]}|{d[3]})  "
+          f"木 {args.wood:,} 泥 {args.clay:,} 铁 {args.iron:,} 粮 {args.crop:,}  市场槽 {slot}  ×{args.trips}")
+    print(f"出发村现有：木 {int(float(s[4])):,} 泥 {int(float(s[5])):,} "
+          f"铁 {int(float(s[6])):,} 粮 {int(float(s[7])):,}")
+    need = [args.wood, args.clay, args.iron, args.crop]
+    have = [int(float(s[4])), int(float(s[5])), int(float(s[6])), int(float(s[7]))]
+    if any(n > h for n, h in zip(need, have)):
+        raise SystemExit("出发村资源不足，取消。")
+    if not args.yes:
+        print("dry-run：加 --yes 才真正运出。")
+        return
+
+    rc.run(f'{CURL} -b {JAR} -c {JAR} -L -o /dev/null "{BASE}/dorf1.php?newdid={src}"')
+    data = {"id": slot, "ft": "mk1", "getwref": dst, "r1": args.wood, "r2": args.clay,
+            "r3": args.iron, "r4": args.crop, "send3": args.trips, "s1": "ok"}
+    parts = " ".join(f'--data-urlencode "{k}={v}"' for k, v in data.items())
+    html = rc.run(f'{CURL} -b {JAR} -c {JAR} -L -X POST "{BASE}/build.php" {parts}')
+    errs = re.findall(r'class="error"[^>]*>([^<]+)', html)
+    mv = rc.sql(f"SELECT moveid,sort_type,`from`,`to`,proc,"
+                f"GREATEST(0,endtime-UNIX_TIMESTAMP()) FROM {TAG}_movement "
+                f"WHERE `from`={src} AND `to`={dst} ORDER BY moveid DESC LIMIT 1;")
+    if errs:
+        print("⚠ 游戏返回：" + "; ".join(errs[:3]))
+    if mv:
+        print(f"✓ 已运出：movement {mv[0][0]}  类型{mv[0][1]}  "
+              f"约 {(int(float(mv[0][5]))+59)//60} 分钟到达")
+    else:
+        print("⚠ 没看到对应行军，可能商队不够或市场条件不满足。")
+
+
 def _a2b_post(rc, data):
     parts = " ".join(f'--data-urlencode "{k}={v}"' for k, v in data.items())
     return rc.run(f'{CURL} -b {JAR} -c {JAR} -L "{BASE}/a2b.php" {parts}')
+
+
+def cmd_recall(rc, args):
+    """撤回我们驻在某个村的增援（a2b c=8，ckey=增援 id），单位和英雄原路返回。"""
+    import re
+
+    st = _session_vars(rc)
+    at = args.at or st.get("wid")
+    tribe = int(float(rc.sql(f"SELECT tribe FROM {TAG}_users WHERE id={MY_UID};")[0][0]))
+    start = (tribe - 1) * 10 + 1
+    cols = ",".join(f"e.u{start + i}" for i in range(10))
+    rows = rc.sql(
+        f"SELECT e.id,e.`from`,e.vref,e.hero,{cols},v.name,vf.name "
+        f"FROM {TAG}_enforcement e "
+        f"JOIN {TAG}_vdata v ON v.wref=e.vref AND v.owner={MY_UID} "
+        f"JOIN {TAG}_vdata vf ON vf.wref=e.`from` AND vf.owner={MY_UID} "
+        f"WHERE e.vref={int(at)};"
+    )
+    if args.from_wref:
+        rows = [r for r in rows if str(r[1]) == str(args.from_wref)]
+    if not rows:
+        print(f"{at} 没有可撤回的增援。")
+        return
+
+    def units_of(r):
+        d = {f"t{i+1}": int(float(r[4+i])) for i in range(10)}
+        d["t11"] = int(float(r[3]))
+        return {k: v for k, v in d.items() if v > 0}
+
+    print(f"{at} 待撤回 {len(rows)} 条：")
+    for r in rows:
+        print(f"  id={r[0]}  {r[15]} → {r[14]}  单位 {units_of(r)}")
+    if not args.yes:
+        print("dry-run：加 --yes 才真正撤回。")
+        return
+
+    rc.run(f'{CURL} -b {JAR} -c {JAR} -L -o /dev/null "{BASE}/dorf1.php?newdid={at}"')
+    for r in rows:
+        data = {"c": "8", "ckey": r[0], "s1": "ok"}
+        data.update(units_of(r))
+        html = _a2b_post(rc, data)
+        errs = re.findall(r'class="error"[^>]*>([^<]+)', html)
+        left = int(float(rc.sql(
+            f"SELECT COUNT(*) FROM {TAG}_enforcement WHERE id={int(r[0])};")[0][0]))
+        if left == 0:
+            print(f"  ✓ id={r[0]} 已撤回（{r[15]} → {r[14]}）")
+        else:
+            print(f"  ✗ id={r[0]} 未撤回" + (f"：{'; '.join(errs[:2])}" if errs else ""))
+        time.sleep(1)
 
 
 def cmd_attack(rc, args):
@@ -1295,6 +1424,7 @@ def main():
 
     sw = sub.add_parser("swap")
     sw.add_argument("--wref", help="只处理该村庄")
+    sw.add_argument("--plan", help="指定目标库存 木,泥,铁,粮（配合 --wref）")
     sw.add_argument("--min-gain", type=int, default=15000, help="木头至少增加多少才值得花 3 金币")
     sw.add_argument("--yes", action="store_true")
 
@@ -1319,6 +1449,21 @@ def main():
     sc.add_argument("--wref")
     sc.add_argument("--yes", action="store_true")
 
+    rec = sub.add_parser("recall")
+    rec.add_argument("--at", type=int, help="增援所在村（默认当前会话村）")
+    rec.add_argument("--from", dest="from_wref", type=int, help="只撤回来自该村的增援")
+    rec.add_argument("--yes", action="store_true")
+
+    sd = sub.add_parser("send")
+    sd.add_argument("--from", dest="src", type=int, required=True, help="出发村 wref")
+    sd.add_argument("--to", dest="dst", type=int, required=True, help="目标村 wref")
+    sd.add_argument("--wood", type=int, default=0)
+    sd.add_argument("--clay", type=int, default=0)
+    sd.add_argument("--iron", type=int, default=0)
+    sd.add_argument("--crop", type=int, default=0)
+    sd.add_argument("--trips", type=int, choices=[1, 2, 3], default=1, help="分几批送（需 Plus）")
+    sd.add_argument("--yes", action="store_true")
+
     args = ap.parse_args()
     if args.cmd == "scout":
         args.mode, args.units, args.cmd = "attack", [f"4:{args.count}"], "attack"
@@ -1336,6 +1481,8 @@ def main():
         "train": cmd_train,
         "attack": cmd_attack,
         "reinforce": cmd_attack,
+        "recall": cmd_recall,
+        "send": cmd_send,
     }[args.cmd]
     fn(rc, args)
 

@@ -46,7 +46,9 @@ tv session                # 当前会话 wid / checker / mchecker
 tv autobuild [--yes] [--no-finish]  # 每村补建造：资源田槽 + 建筑槽（Plus 时 3 槽）；默认用金币立即完工
 tv train [--unit 3|5|6] [--count N] [--yes]   # 3=帝国兵 / 5=帝国骑士 / 6=凯撒骑士
 tv build <槽位> [--wref W] [--type T] [--yes] # 1-18 资源田，19-40 建筑；--type 空槽新建
-tv swap [--wref W] [--yes]                    # NPC 资源置换（3 金币/村）
+tv swap [--wref W] [--plan 木,泥,铁,粮] [--yes]   # NPC 资源置换（3 金币/村）
+tv send --from W --to W [--wood N] [--clay N] [--iron N] [--crop N] [--trips 1|2|3] [--yes]  # 市场运资源
+tv recall [--at W] [--from W] [--yes]           # 撤回我们驻在别村的增援（含英雄）
 tv finish [--wref W] [--min-minutes N] [--keep N] [--yes]  # 金币立即完成一村所有建造/研究（2 金币/村）
 tv attack X Y [--mode attack|raid] [--units 5:100 4:1] [--spy 1] [--wref W] [--yes]
 tv reinforce X Y [--units 11:1 2:1] [--wref W] [--yes]
@@ -72,6 +74,8 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
   - 增援：同上，`c=2`，第二步也带 `a=533374`
   - NPC 置换：`POST <BASE>/build.php`，`id=<市场槽>&ft=mk3&t=3&m2[]=木&m2[]=泥&m2[]=铁&m2[]=粮`（3 金币/次）
   - 金币完工：先 `GET <BASE>/dorf1.php?newdid=<wref>` 切村，再 `GET <BASE>/build.php?id=<已有建筑槽>&buildingFinish=1`（2 金币/村，含建筑大师 3；奇迹村和行宫/宫殿/奇迹本身不生效）
+  - 市场运资源：先切村，再 `POST <BASE>/build.php`：`id=<市场槽>&ft=mk1&getwref=<目标村>&r1=木&r2=泥&r3=铁&r4=粮&send3=1`
+  - 撤回增援：先切到增援所在村，再 `POST <BASE>/a2b.php`：`c=8&ckey=<enforcement.id>&t1..t11`（t11=英雄）
 - 令牌来源：`dorf1/dorf2.php` 的 `c` 是 session `checker`；市场用 `mchecker`。每次写动作后轮换，从容器 `/tmp/sess_<PHPSESSID>` 重新读取。
 
 ## 关键游戏规则（踩过的坑）

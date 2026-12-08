@@ -55,7 +55,7 @@
 | **情报** | `brief` 每日面板、`villages` 资源、`queue` 队列、`army` 驻军、`threats` 来袭、`wonder` 奇迹、`rank` 排名、`target` 查坐标、`prod` 实测产量、`map` 态势图 |
 | **建造** | `autobuild` 自动补资源田/建筑/产业建筑/宝物库；`build` 单点升级/空槽新建 |
 | **军事** | `train` 练兵、`scout` 侦察、`attack` 攻击/掠夺、`reinforce` 增援 |
-| **资源** | `swap` 用 NPC 商人（3 金币/次）在村内 1:1 置换资源 |
+| **资源** | `swap` 用 NPC 商人（3 金币/次）在村内 1:1 置换资源；`send` 用市场商队在自己村之间运资源 |
 | **加速** | `finish` 用金币（2 金币/村）立即完成一村所有建造/研究；`autobuild` 与 keeper 默认自动加速 |
 | **体检** | `doctor` 查卡队列、死行军、死英雄、重复行、负数驻军 |
 | **值班** | `server/keeper.py` 每小时建造/练兵/告警/日报 |
@@ -221,6 +221,7 @@ chmod 600 .config/account.json
 | `agent_dir` | 服务器上的 agent 目录 | `/data/travian-agent` |
 | `proxy` | 本机代理（没有就留空） | `http://127.0.0.1:3128` |
 | `gold_reserve` | 金币保留底线（低于它不做付费加速） | `300` |
+| `gold_alert` | 金币低于/等于该值时发邮件预警 | `100` |
 | `gold_finish` | keeper 是否用金币立即完成建造 | `true` |
 | `gold_finish_min_minutes` | 剩余时间至少多少分钟才值得花金币 | `10` |
 
@@ -422,7 +423,19 @@ git push -u origin main
 ```bash
 ./tv swap                      # 木头优先（默认）
 ./tv swap --wref 24419 --yes   # 只处理一个村
+./tv swap --wref 24419 --plan 23100,22000,20700,20000 --yes   # 指定四项目标库存
 ```
+
+### 市场运资源（自己村之间）
+
+```bash
+./tv send --from 20402 --to 24419 --clay 16000 --iron 12000 --yes
+./tv send --from 19023 --to 20402 --wood 50000 --trips 2 --yes
+```
+
+- 需要出发村有市场；商队容量 = 500 × `TRADER_CAPACITY` × 大市场加成；
+- `--trips 2/3` 需要 Plus；商队要等回程才能再发；
+- 不花金币，只受商队数量限制。
 
 ### 金币加速建造
 
@@ -454,6 +467,10 @@ git push -u origin main
 
 # 增援（c=2）：11 = 英雄，2 = 禁卫兵
 ./tv reinforce -3 -21 --units 11:1 2:1 --wref 20402 --yes
+
+# 撤回我们驻在某个村的增援（含英雄）；配合英雄宅才能把英雄留在目标村
+./tv recall --at 24419 --yes
+./tv recall --at 24419 --from 20402 --yes
 ```
 
 > 出兵是两步确认：`a2b.php` 第一步返回 `timestamp_checksum`，第二步带 `a=533374`。`tv attack` 已封装。
