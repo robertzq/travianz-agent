@@ -15,7 +15,7 @@ description: 运营自建 TravianZ 账号：每日资源与军队情报、爆仓
 2. 情报：`tv doctor` → `tv brief` → `tv nightlog`（看夜里 keeper 干了什么）→ `tv threats`。
 3. **有 FAIL 或来袭：先报告，不做建造/练兵**，等主人决定。
 4. 正常：按 `STRATEGY.md` 的五步循环走 —— 扫描 → 对比昨日 → 诊断 1-3 个真瓶颈 → P0/P1/P2 计划 → 执行并验证。
-5. 出兵 / 花金币 / 大规模调兵：先给方案，主人确认后再动。
+5. 出兵 / 大规模调兵：先给方案，主人确认后再动。花金币只在已授权范围内：NPC 资源置换、金币立即完成建造（保留底线 300）。
 6. 收尾：更新 `reports/YYYY-MM-DD-战略战报.md`、往 `reports/history.jsonl` 追加一行；要图就 `tv map --png`。
 
 工具：`./tv`（本仓库根目录）。
@@ -43,10 +43,11 @@ tv nightlog [--lines N]   # 看服务器值班机器人最近的日志
 tv login                  # 登录（用账号文件），会话存服务器
 tv session                # 当前会话 wid / checker / mchecker
 
-tv autobuild [--yes]      # 每村补建造：资源田槽 + 建筑槽（Plus 时 3 槽）
+tv autobuild [--yes] [--no-finish]  # 每村补建造：资源田槽 + 建筑槽（Plus 时 3 槽）；默认用金币立即完工
 tv train [--unit 3|5|6] [--count N] [--yes]   # 3=帝国兵 / 5=帝国骑士 / 6=凯撒骑士
 tv build <槽位> [--wref W] [--type T] [--yes] # 1-18 资源田，19-40 建筑；--type 空槽新建
 tv swap [--wref W] [--yes]                    # NPC 资源置换（3 金币/村）
+tv finish [--wref W] [--min-minutes N] [--keep N] [--yes]  # 金币立即完成一村所有建造/研究（2 金币/村）
 tv attack X Y [--mode attack|raid] [--units 5:100 4:1] [--spy 1] [--wref W] [--yes]
 tv reinforce X Y [--units 11:1 2:1] [--wref W] [--yes]
 tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
@@ -70,6 +71,7 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
     2. `c=3&a=533374&timestamp_checksum=..&id=39&spy=..&s1=ok` → 真正派出
   - 增援：同上，`c=2`，第二步也带 `a=533374`
   - NPC 置换：`POST <BASE>/build.php`，`id=<市场槽>&ft=mk3&t=3&m2[]=木&m2[]=泥&m2[]=铁&m2[]=粮`（3 金币/次）
+  - 金币完工：先 `GET <BASE>/dorf1.php?newdid=<wref>` 切村，再 `GET <BASE>/build.php?id=<已有建筑槽>&buildingFinish=1`（2 金币/村，含建筑大师 3；奇迹村和行宫/宫殿/奇迹本身不生效）
 - 令牌来源：`dorf1/dorf2.php` 的 `c` 是 session `checker`；市场用 `mchecker`。每次写动作后轮换，从容器 `/tmp/sess_<PHPSESSID>` 重新读取。
 
 ## 关键游戏规则（踩过的坑）
@@ -106,7 +108,7 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 /data/travian-agent/.config/mail.json      邮件告警配置（600）
 ```
 
-每轮：重登会话 → 体检 → 补建造（3 槽）→ 补练兵 → NPC 置换（木低时）→ 来袭检测（发邮件）→ 写日志。
+每轮：重登会话 → 体检 → 补建造（3 槽）→ 金币立即完工（剩余 ≥10 分钟、保留 300 金币）→ 补练兵 → NPC 置换（木低时）→ 来袭检测（发邮件）→ 写日志。
 每天 08:00 后的第一轮额外发一封「日报」邮件（人口/兵力/队列/来袭/奇迹/高阶局势）。
 **不做**：攻击、大规模调兵、SQL 写入。体检有硬故障时只告警、不建造。
 邮件标题统一前缀：`[Travian][警报]` / `[Travian][日报]`。

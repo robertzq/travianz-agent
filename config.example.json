@@ -11,5 +11,8 @@
   "travian_host": "travian.example.com",
   "travian_resolve_ip": "127.0.0.1",
   "agent_dir": "/data/travian-agent",
-  "proxy": "http://127.0.0.1:3128"
+  "proxy": "http://127.0.0.1:3128",
+  "gold_reserve": 300,
+  "gold_finish": true,
+  "gold_finish_min_minutes": 10
 }

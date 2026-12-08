@@ -38,8 +38,8 @@
 `travian-agent` 是一个跑在**你自己的电脑**上的 CLI + Agent 工作流，通过阿里云轻量应用服务器（SWAS）的 `RunCommand` API，远程操作你自建服务器上的 TravianZ：
 
 - **只读情报**：直接查 MariaDB（村庄、资源、兵力、行军、奇迹、宝物、玩家）；
-- **写操作**：只调用游戏自己的 HTTP 端点（登录、切村、建造、练兵、出兵、NPC 置换），**绝不 SQL 写游戏表**；
-- **夜间值班**：服务器上的 `keeper.py` 每小时自动补建造/练兵/查来袭/发邮件；
+- **写操作**：只调用游戏自己的 HTTP 端点（登录、切村、建造、练兵、出兵、NPC 置换、金币完工），**绝不 SQL 写游戏表**；
+- **夜间值班**：服务器上的 `keeper.py` 每小时自动补建造/金币完工/练兵/查来袭/发邮件；
 - **每日汇报**：`tv brief`、`tv map --png`、高阶局势图（纳塔族 / 我们 / 对手）。
 
 核心哲学：
@@ -56,6 +56,7 @@
 | **建造** | `autobuild` 自动补资源田/建筑/产业建筑/宝物库；`build` 单点升级/空槽新建 |
 | **军事** | `train` 练兵、`scout` 侦察、`attack` 攻击/掠夺、`reinforce` 增援 |
 | **资源** | `swap` 用 NPC 商人（3 金币/次）在村内 1:1 置换资源 |
+| **加速** | `finish` 用金币（2 金币/村）立即完成一村所有建造/研究；`autobuild` 与 keeper 默认自动加速 |
 | **体检** | `doctor` 查卡队列、死行军、死英雄、重复行、负数驻军 |
 | **值班** | `server/keeper.py` 每小时建造/练兵/告警/日报 |
 | **自动化** | OpenCode automation 或 cron：定时出兵、每日 9 点局势图 |
@@ -219,6 +220,9 @@ chmod 600 .config/account.json
 | `travian_resolve_ip` | 强制解析到的 IP | `127.0.0.1` |
 | `agent_dir` | 服务器上的 agent 目录 | `/data/travian-agent` |
 | `proxy` | 本机代理（没有就留空） | `http://127.0.0.1:3128` |
+| `gold_reserve` | 金币保留底线（低于它不做付费加速） | `300` |
+| `gold_finish` | keeper 是否用金币立即完成建造 | `true` |
+| `gold_finish_min_minutes` | 剩余时间至少多少分钟才值得花金币 | `10` |
 
 **关于 `--resolve`**：游戏常常只监听服务器本机 443，或者没有公网 DNS/证书。`tv` 在服务器上执行：
 
@@ -317,7 +321,7 @@ ln -sfn ../travian-agent/travian-ops .opencode/skills/travian-ops
 - 目录名和 `name` 保持一致（`travian-ops`）；
 - 新建会话或重启 OpenCode 后生效；
 - Skill 里会引用 `STRATEGY.md`（战略手册）。把 `docs/STRATEGY.example.md` 复制成 `STRATEGY.md`，按自己的服改；
-- 权限分级写在 Skill/STRATEGY 里：**L1 只读**、**L2 建造/练兵**、**L3 出兵/花金币/大规模调兵必须先问主人**。
+- 权限分级写在 Skill/STRATEGY 里：**L1 只读**、**L2 建造/练兵/金币加速**、**L3 出兵/大规模调兵/授权外的花金币必须先问主人**。
 
 ### 7.7 关联到 GitHub 仓库
 
@@ -379,9 +383,10 @@ git push -u origin main
 ### 建造
 
 ```bash
-# 自动补建造（资源田槽 + 建筑槽；Plus 时 3 槽）
+# 自动补建造（资源田槽 + 建筑槽；Plus 时 3 槽）；默认排完就用金币立即完工
 ./tv autobuild            # dry-run
-./tv autobuild --yes      # 下发
+./tv autobuild --yes      # 下发并加速
+./tv autobuild --yes --no-finish   # 只排建造，不用金币加速
 
 # 单点升级：槽位 1-18 是资源田，19-40 是建筑
 ./tv build 19 --wref 24419 --yes
@@ -418,6 +423,24 @@ git push -u origin main
 ./tv swap                      # 木头优先（默认）
 ./tv swap --wref 24419 --yes   # 只处理一个村
 ```
+
+### 金币加速建造
+
+游戏支持花金币立即完成**当前村庄**的所有建造/研究：普通订单 2 金币，含建筑大师订单 3 金币。`tv finish` 会把每个村的订单一次做完：
+
+```bash
+./tv finish                       # dry-run：列出各村剩余时间与预计花费
+./tv finish --yes                 # 执行
+./tv finish --wref 24419 --yes    # 只处理一个村
+./tv finish --min-minutes 30 --keep 500 --yes   # 只加速剩余 ≥30 分钟的，保留 500 金币
+```
+
+- 默认只加速剩余 **≥10 分钟** 的订单（几秒钟的小升级不值得花 2 金币）；
+- 默认保留 **300 金币** 底线（`config.json` 的 `gold_reserve`）；
+- **奇迹村、行宫、宫殿、世界奇迹本身**游戏不允许金币完工，会自动跳过；
+- `tv autobuild` 和 keeper 默认在排完建造后自动执行这一步。
+
+> 实现细节：`finishAll()` 只结算「当前村」，所以必须先 `dorf1.php?newdid=<wref>` 切村，再请求 `build.php?id=<已有建筑槽>&buildingFinish=1`。
 
 ### 侦察 / 出兵 / 增援
 
@@ -466,10 +489,11 @@ python3 /data/travian-agent/keeper.py     # 手动跑一轮
 1. 保活/重登游戏会话；
 2. `doctor` 体检（自动化是否停摆、脏数据）；
 3. 补建造（每村最多 3 槽，资源不足跳过）；
-4. 补练兵（按粮食库存算数量）；
-5. NPC 置换（木头 <45% 仓库时才做，3 金币/村，单轮最多 4 村）；
-6. 检测来袭，发 `[Travian][警报]`；
-7. 写 `keeper.log`；每天 08:00 后第一轮发 `[Travian][日报]`（含高阶局势）。
+4. **金币立即完工**（每村 2–3 金币，剩余 ≥10 分钟才做，保留 `gold_reserve`）；
+5. 补练兵（按粮食库存算数量）；
+6. NPC 置换（木头 <45% 仓库时才做，3 金币/村，单轮最多 4 村）；
+7. 检测来袭，发 `[Travian][警报]`；
+8. 写 `keeper.log`；每天 08:00 后第一轮发 `[Travian][日报]`（含高阶局势）。
 
 **不做：** 攻击、大规模调兵、SQL 写游戏表。体检有硬故障时只告警、不建造。
 

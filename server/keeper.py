@@ -46,6 +46,11 @@ STATE = AGENT + "/keeper-state.json"
 TAG = CFG.get("table_prefix", "s0000")
 MY_UID = int(CFG.get("my_uid", 7))
 
+# 金币加速建造：一村 2 金币（含建筑大师 3）立即完成所有建造/研究。
+GOLD_FINISH = bool(CFG.get("gold_finish", True))
+GOLD_FINISH_MIN = int(float(CFG.get("gold_finish_min_minutes", 10))) * 60
+GOLD_RESERVE = int(CFG.get("gold_reserve", 300))
+
 BUILD_NAMES = {1: "木材", 2: "黏土", 3: "铁矿", 4: "粮食", 5: "锯木厂", 6: "砖窑", 7: "铸铁厂",
                8: "磨坊", 9: "面包房", 10: "仓库", 11: "粮仓",
                15: "主建筑", 16: "集结点", 17: "市场", 18: "大使馆", 19: "兵营",
@@ -364,6 +369,72 @@ def autobuild():
     return done, skipped
 
 
+# ---------------------------------------------------------------- 金币加速建造
+def _main_slots():
+    """每村主建筑槽位（type 15），金币完工接口要指向一个已有建筑。"""
+    out = {}
+    lv = ",".join("f.f%dt" % i for i in range(19, 41))
+    for r in sql("SELECT f.vref,CONCAT_WS(',',%s) FROM %s_fdata f "
+                 "JOIN %s_vdata v ON v.wref=f.vref WHERE v.owner=%d;" % (lv, TAG, TAG, MY_UID)):
+        ty = [int(float(x)) for x in r[1].split(",")]
+        for i, t in enumerate(ty):
+            if t == 15:
+                out[r[0]] = 19 + i
+                break
+    return out
+
+
+def finish_builds():
+    """金币立即完成：每村 2 金币（含建筑大师 3），只做剩余 ≥ 阈值且不破底线。"""
+    if not GOLD_FINISH:
+        return 0, 0
+    rows = sql("SELECT b.wid,w.x,w.y,v.name,b.field,b.type,b.timestamp,b.master,f.f99t "
+               "FROM %s_bdata b JOIN %s_vdata v ON v.wref=b.wid "
+               "JOIN %s_wdata w ON w.id=b.wid JOIN %s_fdata f ON f.vref=b.wid "
+               "WHERE v.owner=%d ORDER BY b.wid,b.timestamp;" % (TAG, TAG, TAG, TAG, MY_UID))
+    if not rows:
+        return 0, 0
+    now = int(time.time())
+    villages = {}
+    for r in rows:
+        villages.setdefault(r[0], {"xy": "%s|%s" % (r[1], r[2]), "name": r[3], "jobs": []})
+        villages[r[0]]["jobs"].append(r)
+    gold = int(float(sql("SELECT gold FROM %s_users WHERE id=%d;" % (TAG, MY_UID))[0][0]))
+    mains = _main_slots()
+    done = spent = 0
+    for wid, info in villages.items():
+        jobs = info["jobs"]
+        types = {int(float(j[5])) for j in jobs}
+        if str(jobs[0][8]) == "40" or types <= {25, 26, 40}:
+            continue
+        remain = max(int(float(j[6])) for j in jobs) - now
+        if remain < GOLD_FINISH_MIN:
+            continue
+        cost = 3 if any(int(float(j[7])) for j in jobs) else 2
+        if gold - cost < GOLD_RESERVE:
+            log("金币 %d 触及保留线 %d，停止加速" % (gold, GOLD_RESERVE))
+            break
+        slot = mains.get(wid) or next(
+            (int(float(j[4])) for j in jobs if int(float(j[4])) >= 19), int(float(jobs[0][4])))
+        # 关键：finishAll 只结算「当前村」，必须先切村
+        curl('-b %s -c %s -L -o /dev/null "%s/dorf1.php?newdid=%s"' % (JAR, JAR, BASE, wid))
+        curl('-b %s -c %s -o /dev/null "%s/build.php?id=%s&buildingFinish=1&ty=1"'
+             % (JAR, JAR, BASE, slot))
+        after = int(float(sql("SELECT gold FROM %s_users WHERE id=%d;" % (TAG, MY_UID))[0][0]))
+        left = int(float(sql("SELECT COUNT(*) FROM %s_bdata WHERE wid=%s;" % (TAG, wid))[0][0]))
+        if after < gold and left < len(jobs):
+            done += 1
+            spent += gold - after
+            log("加速 %s %s：剩 %d 分钟，花 %d 金币完成 %d 项"
+                % (info["xy"], info["name"], remain // 60, gold - after, len(jobs) - left))
+            gold = after
+        else:
+            log("加速 %s %s：未生效（金币 %d→%d，队列 %d→%d）"
+                % (info["xy"], info["name"], gold, after, len(jobs), left))
+        time.sleep(1)
+    return done, spent
+
+
 # ---------------------------------------------------------------- 练兵
 def train():
     rows = sql("SELECT v.wref,w.x,w.y,v.name,v.wood,v.clay,v.iron,v.crop,t.t5,"
@@ -428,7 +499,7 @@ def npc_targets(total, maxstore, maxcrop):
 def npc_swap(st, min_gain=40000, max_gold=12):
     """木头见底时用 NPC 商人把泥/铁/粮换成木头（市场 t=3，3 金币/村）。"""
     gold = int(float(sql("SELECT gold FROM %s_users WHERE id=%d;" % (TAG, MY_UID))[0][0]))
-    if gold < 300:
+    if gold < GOLD_RESERVE:
         return 0
     now = int(time.time())
     done = st.setdefault("swap_at", {})
@@ -452,7 +523,7 @@ def npc_swap(st, min_gain=40000, max_gold=12):
         gain = tw - wood
         if gain < min_gain or wood > v["maxstore"] * 0.45:
             continue
-        if gold - 3 < 300 or used >= max_gold:
+        if gold - 3 < GOLD_RESERVE or used >= max_gold:
             break
         curl('-b %s -c %s -o /dev/null "%s/dorf1.php?newdid=%s"' % (JAR, JAR, BASE, wref))
         body = ('--data-urlencode "id=%s" --data-urlencode "ft=mk3" --data-urlencode "t=3" '
@@ -530,6 +601,7 @@ def daily_report(st):
                  "WHERE v.owner=%d;" % (TAG, TAG, MY_UID))[0][0]
         bq = sql("SELECT COUNT(*) FROM %s_bdata b JOIN %s_vdata v ON v.wref=b.wid WHERE v.owner=%d;"
                  % (TAG, TAG, MY_UID))[0][0]
+        gold = int(float(sql("SELECT gold FROM %s_users WHERE id=%d;" % (TAG, MY_UID))[0][0]))
         full = sql("SELECT COUNT(*) FROM %s_vdata WHERE owner=%d AND crop>=maxcrop*0.93;"
                    % (TAG, MY_UID))[0][0]
         ww = sql("SELECT IFNULL(u.username,'Natars'),f.f99 FROM %s_fdata f "
@@ -543,6 +615,9 @@ def daily_report(st):
         lines.append("村庄 %s 座 / 人口 %s" % (v[0], format(int(float(v[1])), ",")))
         lines.append("现役 %s + 在训 %s" % (format(int(float(army)), ","), format(int(float(tr)), ",")))
         lines.append("建造队列 %s 项；粮食 ≥93%% 的村 %s 个" % (bq, full))
+        lines.append("金币 %s（保留 %s）；今日加速 %s 村 / %s 金币"
+                     % (format(gold, ","), format(GOLD_RESERVE, ","),
+                        st.get("gold_finish_villages", 0), st.get("gold_finish_gold", 0)))
         if th:
             lines.append("")
             lines.append("⚠ 来袭 %d 支：" % len(th))
@@ -601,9 +676,18 @@ def main():
 
         if not problems:
             b_ok, b_skip = autobuild()
+            g_ok, g_spent = finish_builds()
             t_ok = train()
             s_ok = npc_swap(st)
-            log("本轮：建造 %d 项（跳过 %d），练兵 %d 个，置换 %d 村" % (b_ok, b_skip, t_ok, s_ok))
+            today = time.strftime("%Y-%m-%d")
+            if st.get("gold_finish_date") != today:
+                st["gold_finish_date"] = today
+                st["gold_finish_villages"] = 0
+                st["gold_finish_gold"] = 0
+            st["gold_finish_villages"] += g_ok
+            st["gold_finish_gold"] += g_spent
+            log("本轮：建造 %d 项（跳过 %d），加速 %d 村（%d 金币），练兵 %d 个，置换 %d 村"
+                % (b_ok, b_skip, g_ok, g_spent, t_ok, s_ok))
         else:
             log("体检异常，跳过建造/练兵")
         daily_report(st)

@@ -60,6 +60,12 @@ CSV_PATH = os.path.expanduser(
 )
 PROXY = CFG.get("proxy", "http://127.0.0.1:3128")
 
+# --- 金币加速建造 ---
+# 一村所有建造/研究可花 2 金币（含建筑大师时 3 金币）立即完成。
+# 只加速剩余时间 ≥ 阈值的订单，并保留金币底线（NPC 置换等仍要用）。
+GOLD_RESERVE = int(CFG.get("gold_reserve", 300))
+GOLD_FINISH_MIN = float(CFG.get("gold_finish_min_minutes", 10))
+
 # --- 游戏侧（只读走 SQL；所有写操作走这里定义的 HTTP 接口）---
 CREDS = os.path.expanduser(
     CFG.get("account_json", "~/Documents/travian-agent/.config/account.json")
@@ -620,6 +626,137 @@ def cmd_build(rc, args):
         print("⚠ 队列没变化：可能资源不足、前置条件不满足或队列已满")
 
 
+def _fmt_sec(sec):
+    sec = max(0, int(sec))
+    if sec >= 86400:
+        return f"{sec // 86400}天{(sec % 86400) // 3600}小时"
+    if sec >= 3600:
+        return f"{sec // 3600}小时{(sec % 3600) // 60}分"
+    if sec >= 60:
+        return f"{sec // 60}分{sec % 60}秒"
+    return f"{sec}秒"
+
+
+def _gold(rc):
+    return int(float(rc.sql(f"SELECT gold FROM {TAG}_users WHERE id={MY_UID};")[0][0]))
+
+
+def _main_slots(rc):
+    """每村主建筑（type 15）槽位：金币完工接口要指向一个已有建筑。"""
+    cols = ",".join(f"f.f{i}t" for i in range(19, 41))
+    out = {}
+    for r in rc.sql(
+        f"SELECT f.vref,CONCAT_WS(',',{cols}) FROM {TAG}_fdata f "
+        f"JOIN {TAG}_vdata v ON v.wref=f.vref WHERE v.owner={MY_UID};"
+    ):
+        ty = [int(float(x)) for x in r[1].split(",")]
+        for i, t in enumerate(ty):
+            if t == 15:
+                out[r[0]] = 19 + i
+                break
+    return out
+
+
+def finish_builds(rc, only_wref=None, min_sec=None, keep=None, quiet=False, execute=True):
+    """用金币（2-3 金币/村）立刻完成一村所有建造/研究订单。
+
+    接口：GET build.php?id=<已有建筑槽>&buildingFinish=1（游戏内“立即完成”按钮）。
+    返回 (完成村数, 花费金币)。
+    """
+    import time as _time
+
+    min_sec = GOLD_FINISH_MIN * 60 if min_sec is None else min_sec
+    keep = GOLD_RESERVE if keep is None else keep
+    where = f"v.owner={MY_UID}" + (f" AND v.wref={only_wref}" if only_wref else "")
+    rows = rc.sql(
+        f"SELECT b.wid,w.x,w.y,v.name,b.field,b.type,b.timestamp,b.master,f.f99t "
+        f"FROM {TAG}_bdata b JOIN {TAG}_vdata v ON v.wref=b.wid "
+        f"JOIN {TAG}_wdata w ON w.id=b.wid JOIN {TAG}_fdata f ON f.vref=b.wid "
+        f"WHERE {where} ORDER BY b.wid,b.timestamp;"
+    )
+    if not rows:
+        if not quiet:
+            print("没有待完成的建造。")
+        return 0, 0
+
+    now = int(_time.time())
+    villages = {}
+    for r in rows:
+        villages.setdefault(r[0], {"xy": f"{r[1]}|{r[2]}", "name": r[3], "jobs": []})
+        villages[r[0]]["jobs"].append(r)
+
+    mains = _main_slots(rc)
+    gold = _gold(rc)
+    if not quiet:
+        print(f"金币 {gold:,} · 保留 {keep:,} · 只加速剩余 ≥{int(min_sec // 60)} 分钟的建造\n")
+
+    done = spent = 0
+    for wid, info in villages.items():
+        jobs = info["jobs"]
+        types = {int(float(j[5])) for j in jobs}
+        if str(jobs[0][8]) == "40":
+            if not quiet:
+                print(f"  {info['xy']:<10}{info['name']:<14} 奇迹村：游戏不允许金币完工，跳过")
+            continue
+        if types <= {25, 26, 40}:
+            if not quiet:
+                print(f"  {info['xy']:<10}{info['name']:<14} 只有行宫/宫殿/奇迹，跳过")
+            continue
+        remain = max(int(float(j[6])) for j in jobs) - now
+        if remain < min_sec:
+            if not quiet:
+                print(f"  {info['xy']:<10}{info['name']:<14} 剩余 {_fmt_sec(remain)}，未到阈值，等自然完成")
+            continue
+        cost = 3 if any(int(float(j[7])) for j in jobs) else 2
+        if gold - cost < keep:
+            if not quiet:
+                print(f"  {info['xy']:<10}{info['name']:<14} 金币 {gold:,} 触及保留线 {keep:,}，停止")
+            break
+        slot = mains.get(wid) or next(
+            (int(float(j[4])) for j in jobs if int(float(j[4])) >= 19), int(float(jobs[0][4]))
+        )
+        if not execute:
+            if not quiet:
+                print(f"  {info['xy']:<10}{info['name']:<14} 剩余 {_fmt_sec(remain)} · "
+                      f"将花 {cost} 金币完成 {len(jobs)} 项")
+            spent += cost
+            continue
+        # 关键：finishAll 只结算「当前村」，必须先切村
+        rc.run(f'{CURL} -b {JAR} -c {JAR} -L -o /dev/null "{BASE}/dorf1.php?newdid={wid}"')
+        code = _http(rc, f"/build.php?id={slot}&buildingFinish=1&ty=1")
+        after = _gold(rc)
+        left = int(float(rc.sql(
+            f"SELECT COUNT(*) FROM {TAG}_bdata WHERE wid={wid};")[0][0]))
+        if after < gold and left < len(jobs):
+            used = gold - after
+            done += 1
+            spent += used
+            gold = after
+            if not quiet:
+                print(f"  {info['xy']:<10}{info['name']:<14} 剩余 {_fmt_sec(remain)} · "
+                      f"花 {used} 金币 → 完成 {len(jobs) - left} 项，金币 {gold:,}")
+        elif not quiet:
+            print(f"  {info['xy']:<10}{info['name']:<14} ⚠ HTTP {code} 未生效"
+                  f"（金币 {gold}→{after}，队列 {len(jobs)}→{left}）")
+
+    if not quiet:
+        if execute:
+            print(f"\n共 {done} 村，花 {spent} 金币，剩余 {gold:,}")
+        else:
+            print(f"\ndry-run：将花 {spent} 金币，加 --yes 才真正执行。")
+    return done, spent
+
+
+def cmd_finish(rc, args):
+    finish_builds(
+        rc,
+        only_wref=args.wref,
+        min_sec=None if args.min_minutes is None else args.min_minutes * 60,
+        keep=args.keep,
+        execute=args.yes,
+    )
+
+
 def _npc_targets(total, maxstore, maxcrop):
     """把一村的资源重排成「木优先」，总额守恒，且不超仓库上限。
 
@@ -930,6 +1067,11 @@ def cmd_autobuild(rc, args):
     if ok < len(plan):
         print("未生效的一般是资源不足/前置不满足/队列已满，属正常。")
 
+    # 金币加速：一村 2-3 金币立刻完成所有建造/研究
+    if not args.no_finish:
+        print()
+        finish_builds(rc, keep=GOLD_RESERVE, min_sec=GOLD_FINISH_MIN * 60, execute=args.yes)
+
 
 TRAIN_UNITS = {
     3: dict(name="帝国兵", wood=150, clay=160, iron=210, crop=80, pop=1, bld=19),
@@ -1133,6 +1275,12 @@ def main():
     sub.add_parser("session")
     ab = sub.add_parser("autobuild")
     ab.add_argument("--yes", action="store_true")
+    ab.add_argument("--no-finish", action="store_true", help="不要用金币立即完成建造")
+    fi = sub.add_parser("finish")
+    fi.add_argument("--wref", type=int, help="只处理该村庄")
+    fi.add_argument("--min-minutes", type=float, default=None, help="剩余时间至少多少分钟才值得花金币")
+    fi.add_argument("--keep", type=int, default=None, help="金币保留底线（默认 config.gold_reserve）")
+    fi.add_argument("--yes", action="store_true")
     tr = sub.add_parser("train")
     tr.add_argument("--unit", type=int, choices=[3, 5, 6], default=5)
     tr.add_argument("--count", type=int, default=300, help="每村本批上限")
@@ -1184,6 +1332,7 @@ def main():
         "login": cmd_login, "session": cmd_session, "build": cmd_build,
         "swap": cmd_swap,
         "autobuild": cmd_autobuild,
+        "finish": cmd_finish,
         "train": cmd_train,
         "attack": cmd_attack,
         "reinforce": cmd_attack,
