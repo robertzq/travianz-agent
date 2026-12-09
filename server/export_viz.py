@@ -121,6 +121,16 @@ out["movement"] = mov
 out["ww"] = [{"id": int(r[0]), "vref": int(r[1]), "level": int(num(r[3])), "type": int(r[2])}
              for r in sql("SELECT id,wid,type,level FROM %sbdata WHERE type=40;" % TAG)]
 
+# ---- 世界奇迹进度（fdata.f99 才是真实等级；bdata 只表示“正在造”）
+wonders = []
+for r in sql("SELECT f.vref,v.owner,IFNULL(u.username,''),f.f99,f.f99t,f.ww_lastupdate "
+             "FROM %sfdata f JOIN %svdata v ON v.wref=f.vref "
+             "LEFT JOIN %susers u ON u.id=v.owner WHERE f.f99t=40;" % (TAG, TAG, TAG)):
+    wonders.append({"vref": int(r[0]), "owner": int(r[1]), "user": r[2],
+                    "level": int(num(r[3])), "updated": int(num(r[5]))})
+out["wonders"] = wonders
+out["myww"] = next((w for w in wonders if w["owner"] == 7), None)
+
 # ---- 娜塔族行动（按天，最近 90 天）
 rows = sql("SELECT FLOOR(n.time/86400)*86400 d,COUNT(*) FROM %sndata n "
            "WHERE n.topic LIKE 'Natars%%' AND n.time>UNIX_TIMESTAMP()-90*86400 "

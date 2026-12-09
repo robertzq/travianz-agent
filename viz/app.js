@@ -368,30 +368,39 @@
 
   /* ------------------------------------------------------------ wonder strip */
   function buildWonder() {
-    const ready = 3;
-    const readyPct = 75;
+    const me = DATA.myww || {};
+    const lvl = me.level || 0;
+    const building = (DATA.ww || []).some((w) => w.vref === WW_SITE);
+    const rival = (DATA.wonders || [])
+      .filter((w) => w.owner !== 7 && w.level > 0)
+      .sort((a, b) => b.level - a.level)[0];
+    const staleDays = rival && rival.updated
+      ? Math.floor((DATA.now - rival.updated) / 86400) : 0;
+    const rivalName = rival ? cleanName(rival.user || "") : "";
     $("#wonder").innerHTML = `
       <div class="ww-lead">
-        <div class="ring" style="--p:${readyPct}">
-          <div class="ring-txt"><b>${ready}/4</b><span>开工条件</span></div>
+        <div class="ring" style="--p:${Math.min(100, lvl)}">
+          <div class="ring-txt"><b>${lvl}</b><span>奇迹等级</span></div>
         </div>
         <div class="ww-copy">
           <div class="ww-job">世界奇迹 · <em>新都</em></div>
-          <div class="ww-meta">Lv 0 / 100 · 未开工 · 28 | 6</div>
+          <div class="ww-meta">Lv ${lvl} / 100 · ${building ? "建造中" : "等待资源"} · 28 | 6</div>
           <span class="tag gold" id="actCount">—</span>
         </div>
       </div>
       <div class="ww-steps">
         <div class="wstep ok"><i>✓</i><b>选址</b><span>新都 · 城防 20</span></div>
-        <div class="wstep wait"><i>◷</i><b>主图纸</b><span>04:43 激活</span></div>
+        <div class="wstep ok"><i>✓</i><b>主图纸</b><span>已激活</span></div>
         <div class="wstep ok"><i>✓</i><b>盟友图纸</b><span>zhazha</span></div>
-        <div class="wstep ok"><i>✓</i><b>Lv1 资源</b><span>4 / 4 齐备</span></div>
-        <div class="wstep wait"><i>◷</i><b>开工</b><span>:20 自动</span></div>
+        <div class="wstep ok"><i>✓</i><b>Lv1 建成</b><span>04:43 开工</span></div>
+        <div class="wstep ${building ? "ok" : "wait"}"><i>${building ? "✓" : "◷"}</i><b>Lv${lvl + 1}</b><span>${building ? "建造中" : "等木料"}</span></div>
       </div>
       <div class="ww-def">
         <div class="dl"><span>防御储备</span><b>${fmtInt(defense)} / 100,000</b></div>
         <div class="dbar"><i style="width:${Math.min(100, defense / 1000)}%"></i></div>
-        <div class="dnote">邻邦咸阳 21.2 万 · 7 格外 · 非目标</div>
+        <div class="dnote">${rivalName
+          ? `${rivalName} Lv${rival.level} · 停滞 ${staleDays} 天`
+          : "邻邦咸阳 21.2 万 · 7 格外 · 非目标"}</div>
       </div>`;
   }
 

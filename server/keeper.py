@@ -233,7 +233,7 @@ def villages():
     lv = ",".join("f.f%d" % i for i in range(1, 41))
     ty = ",".join("f.f%dt" % i for i in range(1, 41))
     rows = sql("SELECT v.wref,w.x,w.y,v.name,v.pop,v.wood,v.clay,v.iron,v.crop,v.maxstore,"
-               "v.maxcrop,CONCAT_WS(',',%s),CONCAT_WS(',',%s),v.capital "
+               "v.maxcrop,CONCAT_WS(',',%s),CONCAT_WS(',',%s),v.capital,f.f99t "
                "FROM %s_vdata v JOIN %s_wdata w ON w.id=v.wref JOIN %s_fdata f ON f.vref=v.wref "
                "WHERE v.owner=%d ORDER BY v.pop DESC;" % (lv, ty, TAG, TAG, TAG, MY_UID))
     busy = {}
@@ -251,6 +251,7 @@ def villages():
             "lv": [int(float(x)) for x in r[11].split(",")],
             "ty": [int(float(x)) for x in r[12].split(",")],
             "capital": r[13] == "1",
+            "ww": int(float(r[14] or 0)) == 40,
             "busy": busy.get(r[0], set()),
             "qtypes": qtypes.get(r[0], set()),
             "queued": len(busy.get(r[0], [])),
@@ -345,6 +346,9 @@ def autobuild():
     plus_ok = bool(sql("SELECT id FROM %s_users WHERE id=%d AND plus>UNIX_TIMESTAMP();" % (TAG, MY_UID)))
     done = skipped = 0
     for v in villages():
+        if v.get("ww"):
+            # 世界奇迹村只留给奇迹本身；奇观每级耗木巨大，别让普通建造抢资源
+            continue
         for (score, slot, page, desc, newtype) in plan_village(v, plus_ok):
             curl('-b %s -c %s -L -o /dev/null "%s/dorf1.php?newdid=%s"' % (JAR, JAR, BASE, v["wref"]))
             curl('-b %s -c %s -o /tmp/k_page.html "%s/build.php?id=%s"' % (JAR, JAR, BASE, slot))
@@ -508,8 +512,13 @@ def npc_swap(st, min_gain=40000, max_gold=12):
     now = int(time.time())
     done = st.setdefault("swap_at", {})
     used = ok = 0
+    # 世界奇迹村不能用 NPC 置换（Market.php 里 f99t=40 直接跳过），别白花 3 金币
+    ww_villages = set(int(float(r[0])) for r in sql(
+        "SELECT vref FROM %s_fdata WHERE f99t=40;" % TAG))
     for v in villages():
         wref = v["wref"]
+        if int(wref) in ww_villages:
+            continue
         if now - done.get(str(wref), 0) < 3 * 3600:
             continue
         if v["maxstore"] <= 0:
