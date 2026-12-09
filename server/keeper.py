@@ -447,7 +447,8 @@ def train():
                "(u.u1+u.u2+u.u3+u.u4*2+u.u5*3+u.u6*4+u.u7*3+u.u8*3+u.u9*5+u.u10) "
                "FROM %s_vdata v JOIN %s_wdata w ON w.id=v.wref "
                "LEFT JOIN %s_tdata t ON t.vref=v.wref LEFT JOIN %s_units u ON u.vref=v.wref "
-               "WHERE v.owner=%d ORDER BY v.pop DESC;" % (TAG, TAG, TAG, TAG, MY_UID))
+               "WHERE v.owner=%d AND v.wref NOT IN (SELECT vref FROM %s_fdata WHERE f99t=40) "
+               "ORDER BY v.pop DESC;" % (TAG, TAG, TAG, TAG, MY_UID, TAG))
     stable = {}
     lv = ",".join("f.f%d" % i for i in range(19, 41))
     ty = ",".join("f.f%dt" % i for i in range(19, 41))
