@@ -79,13 +79,22 @@ def run_alt(key):
     if probs:
         keeper.log("ALT %s 体检异常，跳过：%s" % (key, "；".join(probs)))
         return
+    # 每个小号独立的 NPC 置换冷却状态
+    keeper.STATE = AGENT + "/alt-state-%s.json" % key
+    st = keeper.load_json(keeper.STATE, {})
     before = troops(a["uid"])
     b_ok, b_skip = keeper.autobuild()
     g_ok, g_spent = keeper.finish_builds()
     t_ok = keeper.train()
+    try:
+        s_ok = keeper.npc_swap(st, min_gain=30000, max_gold=9)
+        keeper.save_state(st)
+    except Exception as exc:
+        s_ok = 0
+        keeper.log("ALT %s NPC 置换异常：%s" % (key, exc))
     after = troops(a["uid"])
-    keeper.log("ALT %s：建造 %d（跳过 %d），加速 %d 村/%d 金币，练兵 %d，兵力 %s→%s"
-               % (key, b_ok, b_skip, g_ok, g_spent, t_ok, before, after))
+    keeper.log("ALT %s：建造 %d（跳过 %d），加速 %d 村/%d 金币，练兵 %d，置换 %d 村，兵力 %s→%s"
+               % (key, b_ok, b_skip, g_ok, g_spent, t_ok, s_ok, before, after))
     if before > 1000 and after >= 0 and after < before * 0.8:
         keeper.send_mail("[Travian][警报] %s 兵力异常下降" % a["username"],
                          "%s 一轮自动化前 %d 兵，之后只剩 %d。\n"
