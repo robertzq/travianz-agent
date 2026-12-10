@@ -139,8 +139,208 @@ def defense_of(vid):
     return {"inf": dp, "cav": dcp, "wall": wall, "factor": factor}
 
 
+
+# ===================== 世界终结结算 =====================
+VICTORY_HTML = "/data/profile/trstatus/victory.html"
+VICTORY_JSON = "/data/profile/trstatus/victory.json"
+
+
+def _datajs():
+    """读前端快照 data.js，避免重复查询。"""
+    try:
+        with open("/data/profile/trstatus/data.js", encoding="utf-8") as f:
+            s = f.read()
+        s = s.split("window.DATA=", 1)[1].rstrip().rstrip(";")
+        return json.loads(s)
+    except Exception:
+        return None
+
+
+def _fmt(n):
+    n = int(n)
+    if n >= 100000000:
+        return "%.2f 亿" % (n / 1e8)
+    if n >= 10000:
+        return "%.1f 万" % (n / 1e4)
+    return "{:,}".format(n)
+
+
+def victory_check(st):
+    rows = sql("SELECT f.vref,v.name,v.owner,f.f99,f.f99t,w.x,w.y "
+               "FROM %sfdata f JOIN %svdata v ON v.wref=f.vref "
+               "JOIN %swdata w ON w.id=f.vref WHERE f.f99t=40 "
+               "ORDER BY f.f99 DESC LIMIT 1;" % (TAG, TAG, TAG))
+    if not rows:
+        return
+    vref, vname, owner, level, _, x, y = rows[0]
+    level = int(num(level))
+    if level < 100:
+        return
+    if st.get("victory"):
+        return
+    data = _datajs()
+    if not data:
+        return
+    owner = int(num(owner))
+    user = next((u for u in data.get("users", []) if u["id"] == owner), None)
+    ali = next((a for a in data.get("alliances", []) if a["id"] == (user or {}).get("alliance")), None)
+    uname = (user or {}).get("name") or "?"
+    aname = (ali or {}).get("name") or ""
+    days = int((time.time() - time.mktime(time.strptime("2026-04-08", "%Y-%m-%d"))) / 86400)
+
+    # ---- 统计各联盟 ----
+    vby = {v["id"]: v for v in data.get("villages", [])}
+    uby = {u["id"]: u for u in data.get("users", [])}
+    aub = {u["id"]: u.get("alliance", 0) for u in data.get("users", [])}
+    stats = {}
+    for v in data.get("villages", []):
+        u = uby.get(v["owner"])
+        if not u or v["owner"] == 3:
+            continue
+        key = u.get("alliance") or 0
+        st_ = stats.setdefault(key, {"villages": 0, "pop": 0, "troops": 0, "members": set()})
+        st_["villages"] += 1
+        st_["pop"] += v.get("pop", 0)
+        st_["members"].add(v["owner"])
+        uu = (data.get("units") or {}).get(str(v["id"])) or {}
+        st_["troops"] += sum(uu.get("troops") or [])
+    for e in data.get("enforcement", []):
+        src = vby.get(e["from"])
+        if not src:
+            continue
+        u = uby.get(src["owner"])
+        if not u or u["id"] == 3:
+            continue
+        key = u.get("alliance") or 0
+        if key in stats:
+            stats[key]["troops"] += e.get("n", 0)
+
+    ald = {a["id"]: a for a in data.get("alliances", [])}
+    order = sorted(stats.items(), key=lambda kv: -kv[1]["pop"])[:3]
+
+    def aname_of(k):
+        a = ald.get(k)
+        return a["name"] if a else "无联盟"
+
+    win_alli = (user or {}).get("alliance")
+    rows_html = ""
+    for i, (k, v) in enumerate(order):
+        cls = " class='us'" if k == win_alli else ""
+        nm = aname_of(k) + (" ★ 胜者" if k == win_alli else "")
+        rows_html += ("<tr%s><td>%d</td><td>%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+                      % (cls, i + 1, nm, len(v["members"]),
+                         "{:,}".format(v["villages"]), "{:,}".format(v["pop"]), _fmt(v["troops"])))
+
+    players = []
+    for u in data.get("users", []):
+        if u["id"] == 3:
+            continue
+        vv = [v for v in data.get("villages", []) if v["owner"] == u["id"]]
+        if not vv:
+            continue
+        players.append({"name": u["name"], "alliance": aname_of(u.get("alliance") or 0),
+                        "pop": sum(v.get("pop", 0) for v in vv), "villages": len(vv)})
+    players.sort(key=lambda p: -p["pop"])
+    p_html = ""
+    for i, p in enumerate(players[:10]):
+        p_html += ("<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td></tr>"
+                   % (i + 1, p["name"], p["alliance"], "{:,}".format(p["pop"]), p["villages"]))
+
+    nat = [v for v in data.get("villages", []) if v["owner"] == 3]
+    nat_troops = sum(sum(((data.get("units") or {}).get(str(v["id"])) or {}).get("natar") or [])
+                     for v in nat)
+    arts = len(data.get("artefacts", []))
+    total_v = len(data.get("villages", []))
+
+    html = """<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>世界终结 · %(uname)s</title>
+<style>
+:root{--bg:#070f11;--card:#0d191c;--line:#1b2d31;--txt:#dce9ea;--dim:#7f949a;--dim2:#5b6f75;--gold:#f2c14e;--teal:#4fd1c5}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 700px at 50%% -10%%,#132a2e,transparent 60%%),var(--bg);color:var(--txt);
+font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh}
+.wrap{max-width:960px;margin:0 auto;padding:48px 22px 60px}
+.kicker{font-size:11px;letter-spacing:.28em;color:var(--dim2);text-align:center}
+h1{font-size:34px;margin:10px 0 6px;text-align:center;letter-spacing:.06em}
+h1 em{font-style:normal;color:var(--gold)}
+.sub{text-align:center;color:var(--dim);margin-bottom:34px}
+.hero{display:flex;gap:22px;align-items:center;background:linear-gradient(160deg,#122326,#0b1719);border:1px solid #2a4548;
+border-radius:16px;padding:22px 26px;margin-bottom:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.medal{width:92px;height:92px;border-radius:50%%;flex:0 0 auto;display:grid;place-items:center;font-size:34px;font-weight:700;color:#1a1405;
+background:conic-gradient(#f6d98a,#b8862f,#f6d98a);box-shadow:0 0 0 6px rgba(242,193,78,.12),0 0 40px rgba(242,193,78,.25)}
+.hero .t{font-size:26px;font-weight:700}
+.hero .t em{font-style:normal;color:var(--gold)}
+.hero .m{color:var(--dim);font-size:12px;margin-top:4px}
+.hero .m b{color:var(--txt);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.kpi span{font-size:10px;color:var(--dim2);letter-spacing:.08em}
+h2{font-size:13px;letter-spacing:.14em;color:var(--dim);margin:26px 0 10px;font-weight:600}
+table{width:100%%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:9px 12px;font-size:12px;text-align:left;border-bottom:1px solid rgba(27,45,49,.7)}
+th{font-size:10px;color:var(--dim2);letter-spacing:.08em;font-weight:500;background:#0b1618}
+tr:last-child td{border-bottom:0}
+tr.us td{background:rgba(79,209,197,.06)}
+tr.us td:first-child{color:var(--teal)}
+.foot{margin-top:34px;color:var(--dim2);font-size:11px;text-align:center}
+</style></head><body><div class="wrap">
+<div class="kicker">TRAVIANZ · 第 1 世界 · 终章</div>
+<h1>世界奇迹 <em>100 级</em> 落成</h1>
+<div class="sub">%(day)s · 开服 %(days)d 天</div>
+
+<div class="hero">
+  <div class="medal">100</div>
+  <div>
+    <div class="t"><em>%(uname)s</em> 赢得了这个世界</div>
+    <div class="m">联盟 <b>%(aname)s</b> · 奇迹村 <b>%(vname)s</b> (%(x)d|%(y)d) · 100 级</div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="kpi"><b>%(days)d</b><span>开服天数</span></div>
+  <div class="kpi"><b>%(villages)d</b><span>全服村庄</span></div>
+  <div class="kpi"><b>%(natro)s</b><span>娜塔族守军</span></div>
+  <div class="kpi"><b>%(arts)d</b><span>神器 / 图纸</span></div>
+</div>
+
+<h2>联盟终榜</h2>
+<table><thead><tr><th>#</th><th>联盟</th><th>成员</th><th>村庄</th><th>人口</th><th>兵力</th></tr></thead>
+<tbody>%(alliances)s</tbody></table>
+
+<h2>玩家终榜 · 人口前十</h2>
+<table><thead><tr><th>#</th><th>玩家</th><th>联盟</th><th>人口</th><th>村庄</th></tr></thead>
+<tbody>%(players)s</tbody></table>
+
+<div class="foot">本页由世界态势图自动生成 · 数据截止 %(day)s<br>
+下一个世界见。</div>
+</div></body></html>""" % {
+        "uname": uname, "aname": aname, "vname": vname, "x": int(num(x)), "y": int(num(y)),
+        "day": time.strftime("%Y-%m-%d %H:%M"), "days": days,
+        "villages": total_v, "natro": _fmt(nat_troops), "arts": arts,
+        "alliances": rows_html, "players": p_html,
+    }
+    with open(VICTORY_HTML, "w", encoding="utf-8") as f:
+        f.write(html)
+    with open(VICTORY_JSON, "w", encoding="utf-8") as f:
+        json.dump({"winner": uname, "alliance": aname, "village": vname, "x": int(num(x)),
+                   "y": int(num(y)), "level": level, "day": time.strftime("%Y-%m-%d %H:%M"),
+                   "days": days}, f, ensure_ascii=False)
+    st["victory"] = time.strftime("%Y-%m-%d %H:%M")
+    save(STATE, st)
+    log("世界终结：%s 的 %s 建成 100 级" % (uname, vname))
+    mail("[Travian] 世界终结：%s 建成 100 级奇迹" % uname,
+         "%s（%s）的 %s 建成 100 级世界奇迹，本世界结束。\n结算页：https://www.rbthusky.cn/trstatus/victory.html"
+         % (uname, aname, vname))
+
+
 def main():
     st = load(STATE, {})
+    try:
+        victory_check(st)
+    except Exception as exc:
+        log("victory check failed: %s" % exc)
     rows = sql("SELECT f99 FROM %sfdata WHERE vref=%d;" % (TAG, WW_WID))
     level = int(num(rows[0][0])) if rows else 0
     bd = sql("SELECT level,UNIX_TIMESTAMP(timestamp) FROM %sbdata WHERE wid=%d AND type=40;" % (TAG, WW_WID))

@@ -975,6 +975,15 @@ function boot() {
   tick();
   setInterval(tick, 1000);
   window.addEventListener("resize", () => { resize(); placeBrief(); });
+  fetch("victory.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((v) => {
+    if (!v) return;
+    const a = document.createElement("a");
+    a.className = "pill gold";
+    a.href = "victory.html";
+    a.style.textDecoration = "none";
+    a.textContent = "世界已终结 · " + v.winner + " · 查看结算";
+    document.querySelector(".top-right").appendChild(a);
+  }).catch(() => {});
   let lastFrame = 0;
   function frame(ts) {
     if (ts - lastFrame > 33) { draw(ts); lastFrame = ts; }
