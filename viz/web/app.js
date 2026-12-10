@@ -167,7 +167,10 @@ function resize() {
 }
 
 function fit() {
-  const pad = 26, padTop = 54, padBottom = 86;
+  const narrow = W < 620;
+  const pad = narrow ? 14 : 26;
+  const padTop = narrow ? 50 : 54;
+  const padBottom = narrow ? 108 : 86;
   const s = Math.min((W - pad * 2) / 201, (H - padTop - padBottom) / 201);
   view.s = Math.max(1, s);
   view.tx = (W - 201 * view.s) / 2;
@@ -509,13 +512,37 @@ function hexA(hex, a) {
 }
 
 /* ------------------------------------------------------------------ 交互 */
-let drag = null;
+let drag = null; const ptrs = new Map(); let pinch = null;
 canvas.addEventListener("pointerdown", (e) => {
   drag = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, moved: false };
   canvas.classList.add("dragging");
   canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()];
+    pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: view.s, tx: view.tx, ty: view.ty };
+    drag = null;
+    canvas.classList.remove("dragging");
+    return;
+  }
 });
 canvas.addEventListener("pointermove", (e) => {
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && ptrs.size >= 2) {
+    const [a, b] = [...ptrs.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const rect = canvas.getBoundingClientRect();
+    const cx = (a.x + b.x) / 2 - rect.left;
+    const cy = (a.y + b.y) / 2 - rect.top;
+    const ns = Math.max(1, Math.min(14, pinch.s * (d / pinch.dist)));
+    const r = ns / pinch.s;
+    view.tx = cx - (cx - pinch.tx) * r;
+    view.ty = cy - (cy - pinch.ty) * r;
+    view.s = ns;
+    userMoved = true;
+    draw();
+    return;
+  }
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
@@ -544,6 +571,13 @@ canvas.addEventListener("pointermove", (e) => {
   } else tip.style.display = "none";
 });
 canvas.addEventListener("pointerup", (e) => {
+  ptrs.delete(e.pointerId);
+  if (pinch) {
+    if (ptrs.size < 2) pinch = null;
+    drag = null;
+    canvas.classList.remove("dragging");
+    return;
+  }
   canvas.classList.remove("dragging");
   if (drag && !drag.moved) {
     const rect = canvas.getBoundingClientRect();
@@ -560,6 +594,12 @@ canvas.addEventListener("pointerup", (e) => {
   drag = null;
 });
 canvas.addEventListener("pointerleave", () => { $("#tip").style.display = "none"; });
+canvas.addEventListener("pointercancel", (e) => {
+  ptrs.delete(e.pointerId);
+  if (ptrs.size < 2) pinch = null;
+  drag = null;
+  canvas.classList.remove("dragging");
+});
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const rect = canvas.getBoundingClientRect();
