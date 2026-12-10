@@ -165,14 +165,25 @@ def _fmt(n):
     return "{:,}".format(n)
 
 
+def natars_eta(vid):
+    """Automation.php 会把娜塔反扑的出发时间写进 ww_attacks，直接用真值。"""
+    r = sql("SELECT MIN(attack_time) FROM %sww_attacks WHERE vid=%d;" % (TAG, vid))
+    try:
+        v = int(num(r[0][0])) if r and r[0] and r[0][0] not in ("NULL", "") else 0
+    except Exception:
+        v = 0
+    return v
+
+
 def victory_check(st):
-    rows = sql("SELECT f.vref,v.name,v.owner,f.f99,f.f99t,w.x,w.y "
+    # 只认 WW_WID（武安君的洛邑）。以前是"所有奇迹村里取最高级"，
+    # 一次手动测试写进 state 后，真到 100 级反而会被跳过。
+    rows = sql("SELECT f.vref,v.name,v.owner,f.f99,w.x,w.y "
                "FROM %sfdata f JOIN %svdata v ON v.wref=f.vref "
-               "JOIN %swdata w ON w.id=f.vref WHERE f.f99t=40 "
-               "ORDER BY f.f99 DESC LIMIT 1;" % (TAG, TAG, TAG))
+               "JOIN %swdata w ON w.id=f.vref WHERE f.vref=%d;" % (TAG, TAG, TAG, WW_WID))
     if not rows:
         return
-    vref, vname, owner, level, _, x, y = rows[0]
+    vref, vname, owner, level, x, y = rows[0]
     level = int(num(level))
     if level < 100:
         return
@@ -345,8 +356,11 @@ def main():
     level = int(num(rows[0][0])) if rows else 0
     bd = sql("SELECT level,UNIX_TIMESTAMP(timestamp) FROM %sbdata WHERE wid=%d AND type=40;" % (TAG, WW_WID))
     building = int(num(bd[0][0])) if bd else 0
-    started = int(num(bd[0][1])) if bd else 0
+    started = int(num(bd[0][1])) if bd else 0   # bdata.timestamp = 计划完成时刻
     now = int(time.time())
+    if building and started > now:
+        st["pred_end"] = started
+        st["pred_level"] = building
 
     prev = int(st.get("level", -1))
     st["level"] = level
@@ -354,12 +368,27 @@ def main():
     st["checked"] = now
 
     # 1) 升级完成 → 立刻预警
+    pred = int(st.get("pred_end") or 0)
+    if pred and prev >= 0 and level > prev:
+        early = pred - now
+        st["last_shift_min"] = int(early / 60)
+        if early > 20 * 60:
+            log("⚠ 洛邑 Lv%d 比计划早 %.0f 分钟完成（计划 %s，实际 ~%s）"
+                % (level, early / 60.0,
+                   time.strftime("%m-%d %H:%M", time.localtime(pred)),
+                   time.strftime("%m-%d %H:%M", time.localtime(now))))
+        else:
+            log("洛邑 Lv%d 按计划完成（计划 %s，实际 ~%s）"
+                % (level, time.strftime("%m-%d %H:%M", time.localtime(pred)),
+                   time.strftime("%m-%d %H:%M", time.localtime(now))))
+        st.pop("pred_end", None)
+
     if prev >= 0 and level > prev:
         log("洛邑 奇迹 Lv%d → Lv%d" % (prev, level))
         w = wave_troops(level)
         d = defense_of(WW_WID)
         if w:
-            eta = now + 8 * 3600          # 86400 / INCREASE_SPEED(3)
+            eta = natars_eta(WW_WID) or (now + 8 * 3600)
             ratio = w["offense"] / max(1.0, d["inf"] * d["factor"])
             body = [
                 "洛邑 奇迹刚刚升到 Lv%d。" % level,
