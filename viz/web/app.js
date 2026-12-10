@@ -3,6 +3,11 @@
    功能：时间轴回放 / 调动轨迹 / 威胁热力 / 战略摘要 / 作战沙盘
 */
 "use strict";
+window.addEventListener("error", (e) => {
+  const el = document.getElementById("mapSub");
+  if (el) el.textContent = "JS 错误：" + e.message + " @line " + (e.lineno || "?");
+  console.error(e.error || e.message);
+});
 
 const D = window.DATA;
 const $ = (s) => document.querySelector(s);
@@ -55,6 +60,7 @@ const TREASURE = new Set((D.artefacts || []).filter((a) => a.type === 11 && a.ow
   .map((a) => a.vref));
 const MYV = V.filter((v) => v.owner === 7);
 const ALLYV = V.filter((v) => ALLY.has(v.owner));
+const allyVSet = new Set(ALLYV.map((v) => v.owner));
 
 /* 势力军力：本土 + 已派出增援 */
 const stats = {};
@@ -73,6 +79,11 @@ let FRAMES = [];
 let ti = -1;                    // -1 = 现在
 let timer = null;
 let playing = false;
+
+function stOf(vid) {
+  const st = stateOf(vid);
+  return { o: st.o, p: st.p, n: st.n };
+}
 
 function stateOf(vid) {
   if (ti >= 0 && FRAMES[ti]) {
@@ -118,8 +129,9 @@ const TCOL = { ".": "#091412", "0": "#0b1714", "1": "#0d1c17", "2": "#0b1813",
   "3": "#0e1d18", "4": "#0c1914", "5": "#0f1e19", "6": "#0c1a15",
   "7": "#0d1b16", "8": "#0a1612" };
 const OASES = [];
+const TSR = 8;
 const terr = document.createElement("canvas");
-terr.width = 201; terr.height = 201;
+terr.width = 201 * TSR; terr.height = 201 * TSR;
 const tctx = terr.getContext("2d");
 (function paintTerrain() {
   for (let gy = 0; gy < 201; gy++) {
@@ -132,7 +144,11 @@ const tctx = terr.getContext("2d");
       } else {
         tctx.fillStyle = TCOL[ch] || TCOL["."];
       }
-      tctx.fillRect(gx, gy, 1, 1);
+      tctx.fillRect(gx * TSR, gy * TSR, TSR, TSR);
+      if ((gx + gy) % 2 === 0) {
+        tctx.fillStyle = "rgba(180,255,225,.014)";
+        tctx.fillRect(gx * TSR, gy * TSR, TSR, TSR);
+      }
     }
   }
 })();
@@ -156,35 +172,47 @@ function fit() {
   view.s = Math.max(1, s);
   view.tx = (W - 201 * view.s) / 2;
   view.ty = padTop + (H - padTop - padBottom - 201 * view.s) / 2;
+  view.fit = view.s;
   view.fitted = true;
 }
 
 const layers = { territory: true, natar: true, neighbors: true,
                  moves: true, ops: true, threat: true };
 
-function draw() {
+function draw(t) {
   if (!W) return;
+  t = t || performance.now();
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = "#071012";
+  ctx.fillStyle = "#050b0a";
   ctx.fillRect(0, 0, W, H);
 
-  // 地形
-  ctx.imageSmoothingEnabled = false;
+  // 地形（8 倍离屏，平滑缩放）
+  ctx.imageSmoothingEnabled = true;
   ctx.drawImage(terr, view.tx, view.ty, 201 * view.s, 201 * view.s);
 
-  // 20 格网格
-  ctx.strokeStyle = "rgba(120,190,180,.05)";
-  ctx.lineWidth = 1;
-  for (let g = -100; g <= 100; g += 20) {
-    ctx.beginPath(); ctx.moveTo(wx(g), wy(-100)); ctx.lineTo(wx(g), wy(100)); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(wx(-100), wy(g)); ctx.lineTo(wx(100), wy(g)); ctx.stroke();
+  // 暗角
+  const vg = ctx.createRadialGradient(W * 0.5, H * 0.45, Math.min(W, H) * 0.25,
+    W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(1, "rgba(2,6,7,.62)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+
+  // 10 格网格
+  for (let g = -100; g <= 100; g += 10) {
+    const x = wx(g), y = wy(g);
+    ctx.strokeStyle = g % 50 === 0 ? "rgba(105,205,185,.07)" : "rgba(105,205,185,.028)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, view.ty); ctx.lineTo(x, view.ty + 201 * view.s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(view.tx, y); ctx.lineTo(view.tx + 201 * view.s, y); ctx.stroke();
   }
 
   if (layers.threat) drawThreat();
-  if (layers.territory) drawTerritory();
   drawOases();
-  if (layers.moves) drawTrails();
-  if (layers.ops) drawOps();
+  if (layers.territory) drawTerritory();
+  if (layers.moves) drawFlows(t);
+  if (layers.moves) drawTrails(t);
+  if (layers.ops) drawOps(t);
   drawVillages();
   drawTarget();
 
@@ -194,35 +222,82 @@ function draw() {
 }
 
 function drawOases() {
-  if (view.s < 7) return;
-  const r = Math.max(1.4, view.s * 0.5);
-  ctx.fillStyle = "rgba(90,214,180,.5)";
   for (const o of OASES) {
+    const x = wx(o.x), y = wy(o.y);
+    if (x < -6 || x > W + 6 || y < -6 || y > H + 6) continue;
+    const r = Math.max(1.1, view.s * (o.big ? 0.52 : 0.34));
     ctx.beginPath();
-    ctx.arc(wx(o.x), wy(o.y), o.big ? r * 1.4 : r, 0, 6.2832);
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r); ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.fillStyle = o.big ? "rgba(72,166,110,.42)" : "rgba(60,140,96,.3)";
     ctx.fill();
   }
 }
 
-function drawTerritory() {
-  const groups = {};
-  for (const v of V) {
-    const st = stateOf(v.id);
-    if (!st.o || st.o === 3) continue;
-    (groups[st.o] = groups[st.o] || []).push(v);
+function hull(pts) {
+  if (pts.length < 3) return pts.slice();
+  pts = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
   }
-  for (const oid in groups) {
-    const isM = MEMBERS[oid];
-    const col = isM ? isM.c : (Number(oid) === 8 || Number(oid) === 17 ? CC.rival : CC.other);
-    for (const v of groups[oid]) {
-      const st = stateOf(v.id);
-      const r = Math.max(16, view.s * (5 + Math.sqrt(Math.max(1, st.p)) * 0.55));
-      const g = ctx.createRadialGradient(wx(v.x), wy(v.y), 0, wx(v.x), wy(v.y), r);
-      g.addColorStop(0, hexA(col, isM ? 0.12 : 0.07));
-      g.addColorStop(1, hexA(col, 0));
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(wx(v.x), wy(v.y), r, 0, 6.2832); ctx.fill();
-    }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop(); upper.pop();
+  return lower.concat(upper);
+}
+
+function drawHull(pts, color, ownerId) {
+  if (pts.length < 3) return;
+  const h = hull(pts);
+  if (h.length < 3) return;
+  const cx = sum(h.map((p) => p.x)) / h.length;
+  const cy = sum(h.map((p) => p.y)) / h.length;
+  const pad = 4.5;
+  const ex = h.map((p) => {
+    const dx = p.x - cx, dy = p.y - cy;
+    const d = Math.hypot(dx, dy) || 1;
+    return { x: wx(p.x + (dx / d) * pad), y: wy(p.y + (dy / d) * pad) };
+  });
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  ctx.beginPath();
+  const m0 = mid(ex[ex.length - 1], ex[0]);
+  ctx.moveTo(m0.x, m0.y);
+  for (let i = 0; i < ex.length; i++) {
+    const p = ex[i], m = mid(p, ex[(i + 1) % ex.length]);
+    ctx.quadraticCurveTo(p.x, p.y, m.x, m.y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = hexA(color, 0.045);
+  ctx.fill();
+  ctx.strokeStyle = hexA(color, 0.3);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (view.s > (view.fit || 3) * 1.35) {
+    const c = { x: wx(cx), y: wy(cy) };
+    const label = `${MEMBERS[ownerId].short} · ${pts.length} 村`;
+    ctx.font = "500 9px -apple-system,'PingFang SC',sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(5,11,13,.85)";
+    ctx.strokeText(label, c.x, c.y);
+    ctx.fillStyle = hexA(color, 0.75);
+    ctx.fillText(label, c.x, c.y);
+  }
+}
+
+function drawTerritory() {
+  for (const id of Object.keys(MEMBERS)) {
+    const pts = V.filter((v) => stateOf(v.id).o === Number(id));
+    if (pts.length >= 3) drawHull(pts, MEMBERS[id].c, Number(id));
   }
 }
 
@@ -242,7 +317,24 @@ function drawThreat() {
   }
 }
 
-function drawTrails() {
+function drawFlows(t) {
+  for (const e of D.enforcement || []) {
+    const a = BY.get(e.from), b = BY.get(e.to);
+    if (!a || !b || a.owner === 3 || b.owner === 3) continue;
+    const own = stateOf(a.id).o;
+    const c = MEMBERS[own] ? MEMBERS[own].c : (own === 8 ? CC.rival : null);
+    if (!c) continue;
+    ctx.strokeStyle = hexA(c, own === 8 ? 0.16 : 0.32);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 6]);
+    ctx.lineDashOffset = -(t * 0.03) % 8;
+    curve(wx(a.x), wy(a.y), wx(b.x), wy(b.y), 0.08);
+  }
+  ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
+}
+
+function drawTrails(t) {
   const now = D.now;
   // 已结算的攻击（最近 8 小时，渐隐）
   for (const t of D.trails || []) {
@@ -258,9 +350,8 @@ function drawTrails() {
     curve(wx(a.x), wy(a.y), wx(b.x), wy(b.y), 0.12);
   }
   // 在途调动（会动）
-  const t0 = performance.now() / 1000;
   ctx.setLineDash([4, 5]);
-  ctx.lineDashOffset = -(t0 * 8) % 9;
+  ctx.lineDashOffset = -(t * 0.008) % 9;
   for (const m of D.movement || []) {
     const a = BY.get(m.from), b = BY.get(m.to);
     if (!a || !b) continue;
@@ -285,7 +376,7 @@ function curve(x1, y1, x2, y2, bend) {
 
 const OPS = D.ops && D.ops.jobs && D.ops.jobs.length ? D.ops : null;
 
-function drawOps() {
+function drawOps(t) {
   if (!OPS) return;
   const tgt = BY.get(OPS.target.vid);
   if (!tgt) return;
@@ -301,10 +392,15 @@ function drawOps() {
     ctx.beginPath(); ctx.arc(wx(j.fx), wy(j.fy), 2.4, 0, 6.2832); ctx.fill();
   }
   // 目标
-  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 420);
+  const pulse = 0.5 + 0.5 * Math.sin(t / 420);
   ctx.strokeStyle = hexA(CC.natar, 0.35 + 0.25 * pulse);
   ctx.lineWidth = 1.4;
   ctx.beginPath(); ctx.arc(tx, ty, 10 + 3 * pulse, 0, 6.2832); ctx.stroke();
+  const glow = ctx.createRadialGradient(tx, ty, 3, tx, ty, 48);
+  glow.addColorStop(0, "rgba(224,90,78,.16)");
+  glow.addColorStop(1, "rgba(224,90,78,0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(tx, ty, 48, 0, 6.2832); ctx.fill();
   ctx.fillStyle = CC.natar;
   ctx.beginPath(); ctx.arc(tx, ty, 3.4, 0, 6.2832); ctx.fill();
 
@@ -367,10 +463,14 @@ function drawVillages() {
       ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(x, y, rr + 2.2, 0, 6.2832); ctx.stroke();
     }
-    if (s >= 5.2 && (m || v.id === selectedVid)) {
-      ctx.font = "500 9px -apple-system,'PingFang SC',sans-serif";
+    const always = v.id === 19023 || v.id === 2738;
+    if (always || (s >= 5 && (m || v.id === selectedVid))) {
+      ctx.font = (v.id === 19023 ? "600 10px" : "500 9px") + " -apple-system,'PingFang SC',sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "top";
-      ctx.fillStyle = m ? hexA(m.c, 0.9) : "rgba(180,200,205,.6)";
+      ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(5,11,13,.85)";
+      ctx.strokeText(cleanName(v.name), x, y + rr + 3);
+      ctx.fillStyle = v.id === 19023 ? "#f2c14e"
+        : (m ? hexA(m.c, 0.9) : (o === 8 ? "rgba(169,192,255,.85)" : "rgba(180,200,205,.6)"));
       ctx.fillText(cleanName(v.name), x, y + rr + 3);
     }
   }
@@ -504,45 +604,64 @@ function renderSummary() {
 }
 
 function renderPower() {
-  const ids = [7, 11, 15, 10, 23, 8, 17, 12, 14]
-    .map((id) => ({ id, n: power(id) }))
-    .filter((x) => x.n > 0 || x.id === 7)
-    .sort((a, b) => b.n - a.n)
-    .slice(0, 6);
-  const mx = Math.max(1, ...ids.map((x) => x.n));
+  const order = [8, 11, 7, 14, 15, 12, 17, 10];
+  const rows = order.map((id) => {
+    const st = stats[id] || { home: 0, out: 0, villages: 0 };
+    return {
+      id, name: USER[id] ? cleanName(USER[id].name) : "未知",
+      home: st.home, out: st.out, total: power(id), villages: st.villages,
+    };
+  });
+  const max = Math.max(...rows.map((r) => r.total), 1);
+  const ours = [7, 10, 11, 15, 23].reduce((a, id) => a + power(id), 0);
+  const theirs = power(8);
+  const pct = theirs ? Math.max(4, Math.round((ours / theirs) * 100)) : 0;
   const d = (D.delta && D.delta.troops) || {};
-  const rows = ids.map(({ id, n }) => {
-    const u = USER[id] || {};
-    const m = MEMBERS[id];
-    const col = m ? m.c : (id === 8 || id === 17 ? CC.rival : CC.neutral);
-    const tag = m ? m.tag : (id === 8 || id === 17 ? "非目标" : "邻邦");
-    const dv = d[String(id)];
+
+  const rowHtml = rows.map((r) => {
+    const color = MEMBERS[r.id] ? MEMBERS[r.id].c
+      : r.id === 8 ? CC.rival : r.id === 17 ? CC.neutral : "#7a8c93";
+    const tag = MEMBERS[r.id] ? MEMBERS[r.id].tag
+      : r.id === 8 || r.id === 17 ? "非目标" : "邻邦";
+    const hw = (r.home / max) * 100;
+    const fw = (r.out / max) * 100;
+    const name = r.id === 11 ? "zhazha" : r.name;
     let arrow = "";
+    const dv = d[String(r.id)];
     if (dv && dv[1] > 0) {
-      const pct = (dv[0] - dv[1]) / dv[1] * 100;
-      if (Math.abs(pct) >= 1) arrow = `<u class="${pct > 0 ? "up" : "down"}">${pct > 0 ? "▲" : "▼"}${Math.abs(pct).toFixed(0)}%</u>`;
+      const pc = (dv[0] - dv[1]) / dv[1] * 100;
+      if (Math.abs(pc) >= 1) arrow = ` <u class="${pc > 0 ? "up" : "down"}">${pc > 0 ? "▲" : "▼"}${Math.abs(pc).toFixed(0)}%</u>`;
     }
-    const home = stats[id] ? stats[id].home : 0;
-    return `<div class="prow">
-      <div class="name"><i style="background:${col}"></i>${esc(m ? m.short : cleanName(u.name || "?"))}<em>${tag}</em></div>
-      <div class="bar"><i style="width:${(home / mx * 100).toFixed(1)}%;background:${col}"></i>
-        <i style="width:${((n - home) / mx * 100).toFixed(1)}%;background:${hexA(col, .28)}"></i></div>
-      <div class="num">${fmtCN(n)}${arrow}</div></div>`;
+    return `<div class="frow${r.id === 8 || r.id === 17 ? " rival" : ""}" title="${esc(name)} · ${r.villages} 村 · 驻外 ${fmtInt(r.out)}">
+      <i class="dot" style="background:${color}"></i>
+      <span class="nm"><b>${esc(name)}</b><em>${tag}</em></span>
+      <span class="track">
+        ${r.home ? `<i class="seg home" style="left:0;width:${hw}%;background:${color}"></i>` : ""}
+        ${r.out ? `<i class="seg fwd" style="left:${hw}%;width:${fw}%;background:${color}"></i>` : ""}
+      </span>
+      <span class="val">${r.total ? fmtCN(r.total) : "0"}${arrow}</span>
+    </div>`;
   }).join("");
-  const total = [7, 11, 15, 10, 23].reduce((a, id) => a + power(id), 0);
-  const tr = (D.trend || []).slice(-7);
-  let spark = "";
-  if (tr.length >= 2) {
-    const mx2 = Math.max(1, ...tr.map((d) => Math.max(d[1], d[2])));
-    const line = (k, col) => tr.map((d, i) =>
-      `${(i / (tr.length - 1) * 100).toFixed(1)},${(24 - d[k] / mx2 * 21).toFixed(1)}`).join(" ");
-    spark = `<svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none">
-      <polyline points="${line(1, "#4fd1c5")}" fill="none" stroke="#4fd1c5" stroke-width="1.2" opacity=".8"/>
-      <polyline points="${line(2, "#5b8def")}" fill="none" stroke="#5b8def" stroke-width="1.2" opacity=".7"/>
-    </svg>`;
-  }
-  $("#power").innerHTML = `<h3>势力军力 <span class="note">含驻外增援 · 24h 变化</span></h3>
-    <div class="pp-head"><span>神圣牛马帝国 ${fmtCN(total)}</span></div>${rows}${spark}`;
+
+  $("#power").innerHTML = `
+    <h3>势力军力 <span class="note">含驻外增援 · 24h 变化</span></h3>
+    <div class="balance">
+      <div class="bl-labels">
+        <span>神圣牛马帝国 <b>${fmtCN(ours)}</b></span>
+        <span><b>${fmtCN(theirs)}</b> 武安君</span>
+      </div>
+      <div class="bl-bar">
+        <i class="ours" style="width:${Math.min(100, pct)}%"></i>
+        <i class="theirs" style="width:${Math.max(0, 100 - pct)}%"></i>
+      </div>
+    </div>
+    ${rowHtml}
+    <div class="force-legend">
+      <span><i style="background:#7f949a"></i>本土驻军</span>
+      <span><i style="background:repeating-linear-gradient(115deg,#7f949a 0 2px,transparent 2px 5px)"></i>驻外增援</span>
+      <span style="margin-left:auto">${ALLYV.length} 个联盟据点</span>
+    </div>
+    <div class="footnote">军力 = 本土 + 已派出增援。8 武安君、17 Istanbul 为<b>非攻击目标</b>。</div>`;
 }
 
 function renderThreat() {
@@ -592,24 +711,113 @@ function renderOps() {
 }
 
 function renderNatar() {
-  const n = NATAR.length;
-  let tot = 0;
-  for (const v of NATAR) tot += (D.units[String(v.id)] || {}).natar ? sum(D.units[String(v.id)].natar) : 0;
-  const daily = (D.natarDaily || []).slice(-14);
-  const mx = Math.max(1, ...daily.map((d) => d[1]));
-  const pts = daily.map((d, i) => {
-    const x = daily.length > 1 ? i / (daily.length - 1) * 100 : 0;
-    return `${x.toFixed(1)},${(26 - d[1] / mx * 22).toFixed(1)}`;
-  }).join(" ");
-  $("#natar").innerHTML = `<h3>娜塔族 <span class="note">${daily.length ? "近 14 天出兵" : ""}</span></h3>
-    <div class="n3">
-      <div><b>${n}</b><span>据点</span></div>
-      <div><b>${fmtCN(tot)}</b><span>守军</span></div>
-      <div><b>${TREASURE.size}</b><span>图纸宝库</span></div>
+  const natV = NATAR;
+  const total = natV.reduce((a, v) => a + (stOf(v.id).n || 0), 0);
+  const withTroops = natV.map((v) => ({ v, n: stOf(v.id).n || 0 })).filter((x) => x.n > 0);
+  const last = D.natarDaily && D.natarDaily.length
+    ? Math.max(...D.natarDaily.map((d) => d[0])) : 0;
+  const dormant = last ? Math.floor((D.now - last) / 86400) : 0;
+  const remain = TREASURE.size;
+
+  const end = Math.floor(D.now / 86400) * 86400;
+  const start = end - 89 * 86400;
+  const daily = new Map((D.natarDaily || []).map(([d, n]) => [d, n]));
+  const maxDay = Math.max(1, ...(D.natarDaily || []).map((d) => d[1]));
+  let bars = "", lastMonth = "";
+  for (let i = 0; i < 90; i++) {
+    const ts = start + i * 86400;
+    const c = daily.get(ts) || 0;
+    const h = (c / maxDay) * 22;
+    const x = 6 + i * 3.42;
+    bars += `<rect x="${x.toFixed(1)}" y="${(28 - h).toFixed(1)}" width="2.4" height="${h.toFixed(1)}" rx="1" fill="${c ? CC.natar : "#203034"}" opacity="${c ? 0.9 : 0.55}"/>`;
+    const m = new Date(ts * 1000).toLocaleDateString("zh-CN", { timeZone: TZ, month: "numeric" });
+    if (m !== lastMonth) {
+      lastMonth = m;
+      bars += `<text x="${(x - 1).toFixed(1)}" y="37.5" fill="#53666c" font-size="7.5">${m}月</text>`;
+    }
+  }
+
+  let dots = "", idx = 0;
+  const gx = (g) => 15 + (Math.log10(Math.max(10000, g)) - 4) / 3 * 302;
+  for (const { v, n } of withTroops) {
+    const x = gx(n);
+    const y = 18 + ((idx * 13) % 25);
+    idx += 1;
+    if (TREASURE.has(v.id)) {
+      dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="${CC.goldSoft}" stroke="#7a4a1c" stroke-width=".7"/>`;
+    } else if (v.id === 201) {
+      dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.6" fill="#3a1210" stroke="${CC.natar}" stroke-width="1.2"/>`;
+    } else {
+      dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.75" fill="${CC.natar}" opacity=".66"/>`;
+    }
+  }
+  const ticks = [[1e4, "1万"], [1e5, "10万"], [1e6, "100万"], [1e7, "1000万"]].map(
+    ([g, label]) => `<g><line x1="${gx(g)}" y1="44" x2="${gx(g)}" y2="47" stroke="#2a3c42"/><text x="${gx(g)}" y="56" text-anchor="middle" fill="#53666c" font-size="7.5">${label}</text></g>`
+  ).join("");
+  const calloutA = gx(1009800), calloutB = gx(3300000);
+  const small = withTroops.filter((x) => x.n < 50000).length;
+  const mid = withTroops.filter((x) => x.n >= 50000 && x.n < 500000).length;
+
+  const t11 = (D.artefacts || []).filter((a) => a.type === 11);
+  const groups = [
+    { key: "natar", n: 0, c: CC.natar, label: "娜塔族" },
+    { key: "us", n: 0, c: "#4fd1c5", label: "我方" },
+    { key: "ally", n: 0, c: "#a78bfa", label: "盟友" },
+    { key: "other", n: 0, c: "#5b8def", label: "其他" },
+  ];
+  for (const a of t11) {
+    if (a.owner === 3) groups[0].n++;
+    else if (a.owner === 7) groups[1].n++;
+    else if (allyVSet.has(a.owner)) groups[2].n++;
+    else groups[3].n++;
+  }
+  const total11 = groups.reduce((a, g) => a + g.n, 0) || 1;
+  const R = 33, CIRC = 2 * Math.PI * R;
+  let off = 0;
+  const segs = groups.map((g) => {
+    const len = (g.n / total11) * CIRC;
+    const seg = `<circle cx="42" cy="42" r="${R}" fill="none" stroke="${g.c}" stroke-width="11"
+      stroke-dasharray="${Math.max(0, len - 2).toFixed(2)} ${(CIRC - len + 2).toFixed(2)}"
+      stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 42 42)" opacity=".92"/>`;
+    off += len;
+    return seg;
+  }).join("");
+  const artLegend = groups.filter((g) => g.n > 0).map((g) =>
+    `<div><i style="background:${g.c}"></i>${g.label}<span><b>${g.n}</b> 张</span></div>`
+  ).join("");
+
+  $("#natar").innerHTML = `
+    <h3>娜塔族 <span class="note">90 天活动 · 守军分布</span></h3>
+    <div class="nstatus"><i></i><b>休眠</b><span class="sep"></span>最后行动 ${last ? md(last) : "—"} · ${dormant} 天未主动出兵</div>
+    <div class="nstats">
+      <div><b>${natV.length}</b><span>据点</span></div>
+      <div><b>${fmtCN(total)}</b><span>守军</span></div>
+      <div><b>${remain}</b><span>图纸宝库</span></div>
     </div>
-    <svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none">
-      <polyline points="${pts}" fill="none" stroke="#e05a4e" stroke-width="1.4" opacity=".7"/>
-    </svg>`;
+    <svg class="strip" viewBox="0 0 330 58" preserveAspectRatio="none">
+      <text x="15" y="9" fill="#7f949a" font-size="7.5">${small} 座 ≈ 1.9 万</text>
+      <text x="${gx(150000).toFixed(1)}" y="9" text-anchor="middle" fill="#a97672" font-size="7.5">${mid} 座 10–28 万</text>
+      <text x="${(calloutA - 5).toFixed(1)}" y="9" text-anchor="end" fill="#b98f4a" font-size="7.5">100万级</text>
+      <text x="${calloutB.toFixed(1)}" y="9" text-anchor="end" fill="#f0a29b" font-size="7.5">主城 330万</text>
+      <line x1="14" y1="44" x2="318" y2="44" stroke="#1e3035"/>
+      ${ticks}${dots}
+      <circle cx="${calloutB.toFixed(1)}" cy="13" r="1.3" fill="#f0a29b"/>
+      <circle cx="${calloutA.toFixed(1)}" cy="13" r="1.3" fill="${CC.goldSoft}"/>
+    </svg>
+    <div class="natar-mid">
+      <svg class="donut" viewBox="0 0 84 84">${segs}
+        <text x="42" y="40" text-anchor="middle" fill="#dbe7ea" font-size="17" font-weight="600">${total11}</text>
+        <text x="42" y="52" text-anchor="middle" fill="#53666c" font-size="7.5" letter-spacing="1">张图纸</text>
+      </svg>
+      <div class="art-legend">${artLegend}</div>
+    </div>
+    <div class="activity-wrap">
+      <div class="activity-head"><span>近 90 天主动出兵</span><b>${last ? `最后 ${md(last)}` : "无记录"}</b></div>
+      <svg class="activity" viewBox="0 0 330 42" preserveAspectRatio="none">
+        <line x1="0" y1="28.5" x2="330" y2="28.5" stroke="#1e3035" stroke-dasharray="2 3"/>
+        ${bars}
+      </svg>
+    </div>`;
 }
 
 function renderWonder() {
@@ -739,13 +947,19 @@ function boot() {
   $("#mapSub").textContent =
     `201 座村庄 · 娜塔族 ${NATAR.length} · 快照 ${md(D.now)} ${hhmm(D.now)}` +
     (D.summary ? " · " + D.summary.stance : "");
-  renderSummary(); renderOps(); renderPower(); renderThreat();
-  renderNatar(); renderWonder(); renderTicker(); renderLegend(); renderStats();
+  renderSummary(); renderPower(); renderOps();
+  renderNatar(); renderWonder(); renderTicker(); renderLegend(); renderStats(); renderThreat();
   resize();
   loadHistory();
   tick();
   setInterval(tick, 1000);
   window.addEventListener("resize", resize);
+  let lastFrame = 0;
+  function frame(ts) {
+    if (ts - lastFrame > 33) { draw(ts); lastFrame = ts; }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
 }
 
 boot();
