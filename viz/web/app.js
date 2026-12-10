@@ -481,11 +481,25 @@ function drawTarget() {
   const v = BY.get(OPS.target.vid);
   if (!v) return;
   const x = wx(v.x), y = wy(v.y);
+  const arr = OPS.jobs.reduce((m, j) => Math.max(m, Date.parse(j.dep) / 1000 + j.mins * 60), 0);
+  const left = arr - Date.now() / 1000;
+  const txt = left > 0 ? "T-" + opCountdown(arr, Date.now() / 1000) : "已到齐";
+  ctx.font = "600 11px -apple-system,'PingFang SC',sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const tw = ctx.measureText(txt).width;
+  const ty = y - 30;
+  ctx.fillStyle = "rgba(6,14,16,.78)";
+  ctx.fillRect(x - tw / 2 - 6, ty - 9, tw + 12, 18);
+  ctx.strokeStyle = "rgba(224,90,78,.35)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x - tw / 2 - 6, ty - 9, tw + 12, 18);
+  ctx.fillStyle = left > 0 ? "rgba(240,162,155,.98)" : "rgba(120,220,180,.95)";
+  ctx.fillText(txt, x, ty);
   if (view.s >= 4.2) {
     ctx.font = "600 10px -apple-system,'PingFang SC',sans-serif";
-    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    ctx.textBaseline = "bottom";
     ctx.fillStyle = "rgba(240,162,155,.95)";
-    ctx.fillText("32331 · 守军 " + fmtCN(OPS.target.defenders), x, y - 14);
+    ctx.fillText("32331 · 守军 " + fmtCN(OPS.target.defenders), x, y - 44);
   }
 }
 
@@ -866,6 +880,13 @@ function renderLegend() {
      <span><i style="background:#f2c14e"></i>图纸宝库<b>${TREASURE.size}</b></span>
      <span><i style="background:#5b8def"></i>邻邦<b>${nb}</b></span>
      <div class="sep"></div>${members}`;
+  placeBrief();
+}
+
+function placeBrief() {
+  const lg = $("#legend"), br = $("#summary");
+  if (!lg || !br) return;
+  br.style.top = (lg.offsetTop + lg.offsetHeight + 8) + "px";
 }
 
 function renderTicker() {
@@ -953,7 +974,7 @@ function boot() {
   loadHistory();
   tick();
   setInterval(tick, 1000);
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", () => { resize(); placeBrief(); });
   let lastFrame = 0;
   function frame(ts) {
     if (ts - lastFrame > 33) { draw(ts); lastFrame = ts; }
