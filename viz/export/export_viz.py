@@ -500,14 +500,18 @@ out["delta"] = delta
 # ---- 7 天趋势（每天一条）
 try:
     today = int(now // 86400 * 86400)
-    ally_tr = sum(power_map.get(u, 0) for u in ALLY)
+    friend = set(ALLY) | {8, 17}
+    ally_tr = sum(power_map.get(u, 0) for u in friend)
     my_pop = sum(v["pop"] for v in villages if v["owner"] == MY_UID)
-    rival_tr = sum(val for u, val in power_map.items() if u not in ALLY and u != 3)
-    if not hist["daily"] or hist["daily"][-1][0] != today:
-        hist["daily"].append([today, ally_tr, rival_tr, my_pop])
+    rival_tr = sum(val for u, val in power_map.items() if u not in friend and u != 3)
+    row = [today, ally_tr, rival_tr, my_pop]
+    if hist["daily"] and hist["daily"][-1][0] == today:
+        hist["daily"][-1] = row          # 当天数据每轮刷新，避免首帧口径残留
+    else:
+        hist["daily"].append(row)
         hist["daily"] = hist["daily"][-30:]
-        with open(HIST, "w", encoding="utf-8") as f:
-            json.dump(hist, f, ensure_ascii=False, separators=(",", ":"))
+    with open(HIST, "w", encoding="utf-8") as f:
+        json.dump(hist, f, ensure_ascii=False, separators=(",", ":"))
     out["trend"] = hist["daily"]
 except Exception as exc:
     print("warn: trend failed:", exc, file=sys.stderr)
