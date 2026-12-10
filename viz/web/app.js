@@ -107,7 +107,7 @@ function buildFrames(hist) {
 
 async function loadHistory() {
   try {
-    const r = await fetch("../history.json?v=" + D.now, { cache: "no-store" });
+    const r = await fetch("history.json?v=" + D.now, { cache: "no-store" });
     if (!r.ok) throw new Error(r.status);
     buildFrames(await r.json());
   } catch (e) {
