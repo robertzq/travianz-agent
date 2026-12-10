@@ -8,6 +8,10 @@ description: 运营自建 TravianZ 账号：每日资源与军队情报、爆仓
 > 战略执行前先读 `STRATEGY.md`（本服适配版指挥官手册：权限、每日循环、硬规则）。
 > 没有 `STRATEGY.md` 就先用 `docs/STRATEGY.example.md` 复制一份再改。
 > 实例 ID / 游戏域名 / uid / 表前缀见 `config.json`。
+>
+> **当前战略（2026-12-10 定案）**：新都是唯一奇迹村，全力冲 Lv100；托管号 zhazhalaile 持续爆兵作为主力兵源；奇迹村每 5 级（80/85/90/95）触发娜塔族双波进攻，届时拉 zhazha 兵驻防新都；绝对不打武安君。
+>
+> **`STRATEGY.md` 含账号/坐标/凭据路径，已被 `.gitignore` 排除，不进公开仓库**；仓库里只有本手册。
 
 ## 开工流程（每次会话开始，按顺序）
 
@@ -19,6 +23,9 @@ description: 运营自建 TravianZ 账号：每日资源与军队情报、爆仓
 6. 收尾：更新 `reports/YYYY-MM-DD-战略战报.md`、往 `reports/history.jsonl` 追加一行；要图就 `tv map --png`。
 
 工具：`./tv`（本仓库根目录）。
+
+> **本机环境（罗盘）**：仓库完整克隆位于 `F:\travianz-agent`（`tv` 主 CLI、`docs/`、`server/keeper.py` 都在这里）；本技能目录含本手册与 STRATEGY 手册（真实版 v1.1）。Windows 下执行示例：`python F:\travianz-agent\tv brief`。
+> **配置状态（2026-12-09 已配置）**：`config.json` 已就位（主号 社死的RBT/uid 7，实例 e5221f…）；阿里云 AccessKey 在 `C:\Users\admin\Documents\aliyun_access\.config\AccessKey.csv`（与 `accesskey_csv` 指向一致）；`swas-run` 在 `C:\Users\admin\Documents\aliyun_access\swas-run`（另见 swas-server 技能）。三个小号（鱼/uid 10、zhazha/uid 11、lucky/uid 15）config 归档在 `F:\travianz-agent\configs\`，其中 `account_json` 仍是 Mac 路径，Windows 跑小号前要先改成本地路径。游戏账号 `~/Documents/travian-agent/.config/account.json` 未创建——服务器 keeper 自带会话，只读情报不受影响；需要 `tv login` 重登时再向主人收集凭据。
 服务器：阿里云轻量应用服务器，实例 ID 在 `config.json` 的 `instance_id`；游戏源码 `/data/TravianZ`。
 账号：见 `config.json` 的 `account_name` / `my_uid`。
 
@@ -73,7 +80,8 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
     2. `c=3&a=533374&timestamp_checksum=..&id=39&spy=..&s1=ok` → 真正派出
   - 增援：同上，`c=2`，第二步也带 `a=533374`
   - NPC 置换：`POST <BASE>/build.php`，`id=<市场槽>&ft=mk3&t=3&m2[]=木&m2[]=泥&m2[]=铁&m2[]=粮`（3 金币/次）
-  - 金币完工：先 `GET <BASE>/dorf1.php?newdid=<wref>` 切村，再 `GET <BASE>/build.php?id=<已有建筑槽>&buildingFinish=1`（2 金币/村，含建筑大师 3；奇迹村和行宫/宫殿/奇迹本身不生效）
+  - 金币完工：先 `GET <BASE>/dorf1.php?newdid=<wref>` 切村，再 `GET <BASE>/build.php?id=<已有建筑槽>&buildingFinish=1`（2 金币/村，含建筑大师 3）。**奇迹村（f99t=40）整村失效**：`finishAll()` 被 `if($wwvillage['f99t'] != 40)` 包住，村里任何建筑都不能金币完工，不只是奇迹本身。
+  - **拆除已有建筑**：`POST <BASE>/build.php?gid=15&demolish=1&cancel=0&c=<mchecker>`，body `type=<槽位 19-41>` → 写 `demolition` 表 → Automation 到点**只降 1 级**（Lv20→0 要 20 次）。`demolition` 主键 `vref`，**每村同时只能一个拆除任务**。注意 `dorf2.php?a=0&d=<槽位>` 只能取消**队列中**的任务，拆不动已建成的建筑。
   - 市场运资源：先切村，再 `POST <BASE>/build.php`：`id=<市场槽>&ft=mk1&getwref=<目标村>&r1=木&r2=泥&r3=铁&r4=粮&send3=1`
   - 撤回增援：先切到增援所在村，再 `POST <BASE>/a2b.php`：`c=8&ckey=<enforcement.id>&t1..t11`（t11=英雄）
 - 令牌来源：`dorf1/dorf2.php` 的 `c` 是 session `checker`；市场用 `mchecker`。每次写动作后轮换，从容器 `/tmp/sess_<PHPSESSID>` 重新读取。
@@ -91,6 +99,11 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 8. 绿洲：英雄宅（type 37）Lv10=1 个、Lv15=2、Lv20=3；目标在 ±3 格；先清光守军，再由**英雄**同一次进攻占领。
 9. 世界奇迹：`f99=100` 获胜；玩家奇迹每 5 级触发一次娜塔族双波进攻，目标只在该奇迹村。
 10. 宝物图纸（type 27 宝物库）需要自己的宝物库 Lv10（小图纸）或 Lv20（大图纸），且英雄参与进攻。
+11. **奇迹村（`f99t=40`）两个现代化接口全废**（2026-12-10 实测）：`finishAll()`（金币完工）和 `tradeResource()`（NPC 置换）开头都是 `if($wwvillage['f99t'] != 40)`，整村跳过。更坑的是 `tv swap` 在奇迹村**会扣 3 金币但不改资源**（`modifyGold` 在判断之前）。奇迹村的建造只能等自然时间，木料只能靠市场商队运。
+12. **仓库/粮仓 Lv20 = 240,000 硬上限**（页面报"建筑已经到达最高等级"）。世界奇迹 Lv100 需木泥铁各 1,000,000 → **必须 5 个仓库（1,200,000）**，4 个只有 96 万，泥铁会差一点卡死。
+13. **大仓库(38)/大粮仓(39)前置**：主楼 Lv10+ **且**必须有 **type 6 宝物**（村里 `getOwnUniqueArtefactInfo2(wid,6,1,1)` 或玩家 `(uid,6,2,0)`）或是娜塔村。全服 10 张 type 6 全在娜塔族手里（owner=3, active=0）→ 正常玩家拿不到，此路不通，别浪费时间。
+14. **奇迹村扩容只能拆辅助建筑**：15 田村粮仓一个都不能拆（粮产高，拆了天天爆仓）。优先拆 **石匠(34)/马槽(41)/竞技场(14)** —— 只影响建筑耐久、骑兵训练速度、练兵速度，不影响粮产/出兵/运资源。2026-12-10 新都拆了这三个（Lv20/16/15→0，51 级 102 金币），腾出槽 20/29/35 建仓库。
+15. **拆除是逐级的**：每次 `demolish` 只降 1 级，且 `demolition` 表主键是 `vref` → **每村同时只能挂一个拆除任务**，多个槽要串行排队。
 
 ## 战局观察
 
@@ -98,6 +111,24 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 - 娜塔族有 11 座 Lv0 奇迹村，是静态守军，不会主动发育。
 - 建筑图纸（Ancient Construction Plan）总数 14 张：大部分在娜塔族手里，少数在玩家手里；归属用只读 SQL 查 `artefacts` 表。
 - 具体对手、奇迹进度、图纸归属：`tv wonder` + 只读 SQL；每日局势图会汇总。
+
+## 奇迹冲刺：仓库扩容（2026-12-10 实战）
+
+奇迹 Lv100 要木泥铁各 100 万，但仓库 Lv20 只装 24 万/个 —— 这是奇迹进度最硬的一道墙。
+
+**扩容路径**（新都 19023 已执行）：
+
+1. **拆 3 个纯辅助建筑腾槽**：石匠(34) Lv20、马槽(41) Lv16、竞技场(14) Lv15 —— 只影响建筑耐久/骑兵训练速度/练兵速度；**粮仓(11) 一个不动**（15 田村粮产高，拆了天天爆仓，主人明确否决）。
+2. **空槽建仓库**：`GET dorf2.php?id=<槽>&a=10&c=<checker>`（槽 20/29/35）。
+3. **自动化接续**：`/data/travian-agent/wh_upgrade.py`（cron 每 2 分钟 + flock）—— 槽空就建、有仓库就升，直到 3 个都到 Lv20；日志 `wh_upgrade.log`。
+4. **结果**：2 个原有仓库 + 3 个新建 = **5 仓库 = 1,200,000**，够奇迹 Lv100。
+
+**几个必须知道的限制**：
+
+- 奇迹村不能用金币完工（规则 11）→ 仓库 Lv1→20 全靠自然时间排队，约 1–2 天。
+- 建筑槽并发上限 3 个（奇迹 + 2 个仓库），第 3 个仓库得排队等槽空。
+- 别去碰大仓库(38)：需要 type 6 宝物，全在娜塔族手里（规则 13）。
+- `ww_up.py`（奇迹自动升级）的 busy 检查已收窄到只认 `field=99`，否则仓库任务会把奇迹升级永久卡死。
 
 ## 服务器值班机器人 keeper（夜间无人值守）
 
@@ -133,6 +164,14 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 - `buildComplete` 在崩溃点**之前**所以普通建造正常；`sendUnitsComplete`、`MasterBuilder`、娜塔族生成在**之后**，会停摆。
 - 症状：普通建造能完工但建筑大师订单永不启动；`loopcon=1` 还会让 `canBuild` 拒绝一切建造。
 - 处理：先 `tv doctor`，再看 `bdata.master=1/loopcon=1` 和 `movement.proc=0`；修数据前先备份。
+
+## 踩过的小坑：服务器脚本环境
+
+- **服务器 python3 是 3.6**：`subprocess.run(capture_output=True)` 会抛 `TypeError: __init__() got an unexpected keyword argument 'capture_output'`（3.7+ 才有）。必须写 `stdout=subprocess.PIPE, stderr=subprocess.PIPE` 再 `.decode("utf-8","replace")`。
+- **checker 正则要加负向断言**：`(?<![a-z])checker\|s:\d+:"([^"]*)"`，否则 session 文件里的 `mchecker` 会先被匹配上，拿到错误令牌。
+- **`ww_up.py` 的 busy 检查必须只查奇迹槽**：原写法 `SELECT COUNT(*) FROM bdata WHERE wid=<奇迹村>` 只要村里有任何建筑任务就跳过升级 —— 建仓库会让奇迹永久停摆。已改为 `... AND field=99`（2026-12-10，备份 `ww_up.py.bak-whfix-*`）。
+- **`ww_up.py` 还会崩 `ValueError: could not convert string to float: 'NULL'`**：它取 `level, UNIX_TIMESTAMP(timestamp)` 两列，仓库行的 timestamp 为 NULL。加 `AND field=99` 后同时修掉。
+- **crontab 已有一整套自动化**：`Automation.php` 每分钟、`keeper.py` 每小时、`ww_up.py`(*/10)、`crop_overflow.py`(粮溢出)、`crop_topup.py`(*/20)、`endgame.py`(*/15)、`export_viz.py`(*/15)、`strike.py`、`alt_cron.py`(小号)。加新脚本前先 `crontab -l`，别重复造轮子或打架。
 
 ## 态势图（tv map）
 
