@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>神圣牛马帝国 · 世界态势 v2</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="emblem">牛</div>
+    <div>
+      <h1>神圣牛马帝国 <span>· 世界态势</span> <em class="v2">v2</em></h1>
+      <p>TRAVIANZ · 世界 201 × 201 · 只读快照</p>
+    </div>
+  </div>
+  <div class="top-right">
+    <div class="pill live"><span class="dot"></span>LIVE</div>
+    <div class="pill gold"><span class="coin"></span>金币 <b id="gold">—</b></div>
+    <div class="pill" id="clock">—</div>
+    <a class="pill link" href="../">v1</a>
+  </div>
+</header>
+
+<main class="app">
+
+  <section class="card map-card">
+    <div id="mapWrap">
+      <canvas id="map"></canvas>
+
+      <div class="map-title glass">
+        <h2>世界态势图 <em id="mapTag">—</em></h2>
+        <p id="mapSub">—</p>
+      </div>
+
+      <div class="layers glass" id="layers">
+        <button data-layer="territory" class="on"><i></i>疆域</button>
+        <button data-layer="natar" class="on"><i></i>娜塔族</button>
+        <button data-layer="neighbors" class="on"><i></i>邻邦</button>
+        <button data-layer="moves" class="on"><i></i>调动</button>
+        <button data-layer="ops" class="on"><i></i>作战</button>
+        <button data-layer="threat" class="on"><i></i>威胁</button>
+      </div>
+
+      <div class="legend glass" id="legend"></div>
+
+      <div class="zoom glass">
+        <button id="zin">+</button>
+        <button id="zout">−</button>
+        <button id="zfit">⤢</button>
+      </div>
+
+      <div class="wstats glass" id="wstats"></div>
+
+      <div class="timeline glass" id="timeline">
+        <button id="play" title="播放/暂停">▶</button>
+        <div class="tl-main">
+          <input type="range" id="tslider" min="0" max="0" value="0" step="1">
+          <div class="tl-meta"><span id="tlabel">现在</span><span id="tspan"></span></div>
+        </div>
+        <button id="tnow" title="回到现在">现在</button>
+      </div>
+
+      <div id="tip" class="tip"></div>
+      <div id="inspect" class="inspect" hidden></div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="card" id="summary"></section>
+    <section class="card" id="ops"></section>
+    <section class="card" id="power"></section>
+    <section class="card" id="threatCard"></section>
+    <section class="card" id="natar"></section>
+  </aside>
+
+  <section class="card bottom" id="wonder"></section>
+  <footer class="card ticker" id="ticker"></footer>
+</main>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

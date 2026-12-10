@@ -1,80 +1,105 @@
-# 世界态势图（静态原型）
+# 世界态势图（v2）
 
-一个只读的 TravianZ 态势可视化页面：世界地图、势力军力、娜塔族威胁、世界奇迹进度。
+只读的世界态势可视化：地图 + 时间轴回放 + 调动轨迹 + 兵力热力 + 战略摘要 + 作战沙盘。
 
-## 本地预览
+线上地址：<https://www.rbthusky.cn/trstatus/v2/>（v1 仍在 <https://www.rbthusky.cn/trstatus/>）
+
+## 目录
+
+```
+viz/
+├── export/export_viz.py   # 服务器端导出器：读 s4343_* → data.js / history.json
+├── web/index.html         # 前端页面
+├── web/app.js             # 前端逻辑（地图 / 面板 / 时间轴）
+├── web/style.css          # 样式
+├── deploy.sh              # 一键推送到服务器（走 swas-run）
+└── README.md
+```
+
+## 数据链路
+
+```
+MariaDB (s4343_*)
+   │  docker exec travianz-db mariadb ...
+   ▼
+export_viz.py  ──►  /data/profile/trstatus/data.js      (window.DATA=…)
+   │                /data/profile/trstatus/history.json (回放帧)
+   │                /data/travian-agent/out/situation.json      (原始快照)
+   └──────────────►  /data/travian-agent/out/viz_history.json   (历史存档)
+                          │
+                          ▼
+                      浏览器 (v2/)
+```
+
+- 全程**只读**，不写任何游戏表。
+- `data.js` 在 v1 的字段上做加法；v1 页面会忽略新增字段。
+- 新增字段全部包在 `try/except` 里，失败只会少字段，不会打断主快照。
+- 写文件用「临时文件 + `os.replace`」原子替换，避免读到半截数据。
+
+## 字段契约
+
+`data.js`（基础字段见 v1）新增：
+
+| 字段 | 含义 |
+|---|---|
+| `trails[]` | 最近 8 小时已结算的进攻：`{t, from, to, n, toOwner}`，用于渐隐轨迹 |
+| `movement[]` | 在途调动（v1 已有），用于流动虚线 |
+| `threat.cells[]` | 兵力热力网格 `[cx, cy, 0..1]`；`cx/cy` 为 10 格网格坐标 |
+| `threat.exposure[]` | 我方各村 25 格内兵力压力：`{vid,name,x,y,score,dir}` |
+| `threat.mainDir` | 压力最大的方向（八向） |
+| `power[]` | 各玩家真实兵力 `[uid, 本土+派出增援]` |
+| `delta` | 24 小时变化：`troops{uid:[now,24h前]}`、`villages{uid:[now,前]}` |
+| `trend[]` | 按天趋势 `[day, 我阵营, 其他玩家, 我人口]` |
+| `summary` | 规则生成的战略摘要：`stance/ratio/ally/rival/threatDir/bottleneck/focus` |
+| `ops` | 作战沙盘（读 `strike-plan.json`），含目标守军与每路到达时间 |
+
+`history.json`：
+
+```jsonc
+{
+  "base":  { "t": 1796870000, "v": [[vid, owner, pop, troops], ...] },  // 基线全量
+  "frames":[ { "t": 1796870900, "c": [[vid, owner, pop, troops], ...] } ], // 增量帧
+  "daily": [ [day, ally, rival, pop], ... ]
+}
+```
+
+- 增量帧只记录变化的村，`base + frames` 可重建任意时刻。
+- 超过 `MAX_FRAMES`（288 帧 = 15 分钟 × 3 天）时，把最老的一帧并进 `base`。
+- 24 小时变化、7 天趋势都从这份历史里算。
+
+## 功能
+
+1. **时间维度**：底部时间轴拖动 / 播放；村庄归属、人口、驻军按帧回放；24h 军力箭头；7 天趋势线。
+2. **行动轨迹**：在途行军流动虚线；最近 8 小时已结算进攻按时间渐隐；运粮/增援在「调动」层。
+3. **兵力热力**：10 格网格按兵力密度发红，叠加我方各村的「暴露度」排行。
+4. **战略摘要**：局势、主要压力方向、当前瓶颈（仓储/资源）、今日重点（沙盘/奇迹/训练），全部规则生成。
+5. **历史回放**：时间轴一拉即可看世界怎么变；数据从首次部署起累积。
+
+## 部署
 
 ```bash
-# 需要先有 viz/data.js（见下方「刷新数据」）
-open viz/index.html
+# 本机（macOS），需要 ~/Documents/aliyun_access/swas-run
+SWAS=~/Documents/aliyun_access/swas-run ./viz/deploy.sh
 ```
 
-或者起一个本地静态服务（可选）：
+`deploy.sh` 会：
 
-```bash
-python3 -m http.server 8080 -d viz
-# 然后打开 http://127.0.0.1:8080
+1. 把 `export/export_viz.py` 推到 `/data/travian-agent/export_viz.py`（先备份）；
+2. 把 `web/*` 推到 `/data/profile/trstatus/v2/`；
+3. 在服务器上跑一次导出，生成 `data.js` / `history.json`。
+
+服务器定时任务（cron）：
+
+```cron
+*/15 * * * * /usr/bin/flock -n /var/lock/travian-viz.lock /usr/bin/python3 /data/travian-agent/export_viz.py >> /data/travian-agent/export_viz.log 2>&1
 ```
 
-`index.html` 用本地 `<script>` 加载 `data.js`，所以直接双击 `index.html` 也能打开，不需要服务器。
+> 15 分钟一帧：3 天 = 288 帧，`history.json` 约几百 KB。
 
-## 刷新数据
+## 已知限制
 
-1. 在服务器上导出只读快照：
-
-```bash
-python3 /data/travian-agent/export_viz.py
-# 输出 /data/travian-agent/out/situation.json
-```
-
-2. 把 JSON 拉到本地（例如放到 `out/data.json`），再生成 `data.js`：
-
-```bash
-python3 viz/build_data.py out/data.json
-```
-
-`viz/data.js` 是快照数据，已加入 `.gitignore`，不提交。
-
-## 数据口径
-
-- **驻军**：村庄本土部队 + 村内增援（`units` + `enforcement.to`）。
-- **军力**：本土部队 + 已派出增援（`units` + `enforcement.from`）。这样前压到前线的兵力不会被漏算。
-- **娜塔族守军**：`units.u41..u50`（TravianZ 把娜塔族部队放在这一段）。
-- **活跃度**：`ndata.topic LIKE 'Natars%'` 按天聚合；当前最后一次行动是 09-25，所以显示「休眠」。
-- **图纸**：`artefacts.type = 11`；娜塔族持有 10 张，我方 1 张（待激活），zhazha 1 张，武安君 / Istanbul 各 1 张。
-- **世界奇迹**：`bdata.type = 40`（当前尚未开工）；选址固定为 `19023 新都`。Lv1 资源需求是 66,700 木 / 69,050 泥 / 72,200 铁 / 13,200 粮。
-- **防御储备**：本号所有村庄的 `u2 + u6`（禁卫 + 凯撒）合计，当前约 5,752。
-
-## 视觉约定
-
-| 颜色 | 含义 |
-| --- | --- |
-| 青色 `#4fd1c5` | 本号（社死的RBT） |
-| 紫色 `#a78bfa` | zhazhalaile（托管） |
-| 金色 `#f0b429` | lucky（托管） |
-| 绿色 `#52d68a` | 鱼（盟友） |
-| 粉色 `#f472b6` | 喵呀（盟友） |
-| 红色菱形 `#e05a4e` | 娜塔族 |
-| 金色虚线圈 | 图纸宝库（娜塔族持有的 type-11 图纸村） |
-| 蓝色 `#5b8def` | 武安君（非攻击目标） |
-| 灰蓝 `#8b9bb4` | Istanbul（非攻击目标） |
-
-## 已部署
-
-- 地址：<https://www.rbthusky.cn/trstatus/>
-- 静态目录：`/data/profile/trstatus/`
-- nginx：`/etc/nginx/conf.d/default.conf` 里的 `location /trstatus/`
-  - 开启 gzip（`data.js` 115 KB → 约 35 KB）
-  - `Cache-Control: no-cache`（每次打开重新验证）
-  - `X-Robots-Tag: noindex, nofollow` + 页面 `<meta name="robots">`
-- 数据刷新：服务器 cron 每小时 :05 运行
-
-```text
-5 * * * * /usr/bin/flock -n /var/lock/travian-viz.lock   /usr/bin/python3 /data/travian-agent/export_viz.py   >> /data/travian-agent/export_viz.log 2>&1
-```
-
-`export_viz.py` 会同时更新 `out/situation.json` 和 `/data/profile/trstatus/data.js`，写临时文件后原子替换，刷新时不会读到半截文件。
-
-页面只在打开时读一次 `data.js`，之后不轮询；对 CPU 很友好。`units` 只导出 201 个村庄（不再包含绿洲/Nature 的 4000 多行），原始快照从 442 KB 降到 115 KB。
-
-> 注意：这个地址是公开的，页面里包含兵力、坐标和奇迹计划。如果只想自己看，可以在 nginx 的 `location /trstatus/` 里加 HTTP Basic Auth。
+- **历史从部署时开始积累**，没有回填；24 小时变化、7 天趋势需要时间才有意义。
+- `threat` 目前把「非攻击目标」（武安君 / Istanbul）也算进兵力热力，因为他们的驻军离我们很近；面板注明「含友军」。
+- 地图世界是 201×201 正方形，横屏时左右会留白；留白处放了图例和统计。
+- 娜塔族是静态驻军，不参与兵力热力（避免红成一片误导），单独用菱形显示。
+- `ops` 来自 `strike-plan.json` + `ops-extra.json`；改计划不用改前端。
