@@ -1226,6 +1226,37 @@ def _building_slot(rc, wref, btype):
     return None
 
 
+def _merchant_capacity(rc, wref):
+    """返回该村市场还能出多少商人（每个商人 1500 资源）。
+
+    商人总数 = 市场等级（bid17.attri 恰好等于等级）；占用数按 GameEngine 的
+    totalMerchantUsed 口径算：在途运出 + 正在返回的运粮。
+    """
+    lvl = None
+    cols_t = ",".join(f"f.f{i}t" for i in range(19, 41))
+    cols_l = ",".join(f"f.f{i}" for i in range(19, 41))
+    r = rc.sql(f"SELECT CONCAT_WS(',',{cols_t}),CONCAT_WS(',',{cols_l}) "
+               f"FROM {TAG}_fdata f WHERE f.vref={int(wref)};")
+    if not r:
+        return None
+    ty = [int(float(x)) for x in r[0][0].split(",")]
+    lv = [int(float(x)) for x in r[0][1].split(",")]
+    for t, l in zip(ty, lv):
+        if t == 17 and l > 0:
+            lvl = l
+            break
+    if not lvl:
+        return 0
+    used = rc.sql(
+        f"SELECT IFNULL((SELECT SUM(s.merchant) FROM {TAG}_send s "
+        f"JOIN {TAG}_movement m ON m.ref=s.id AND m.sort_type=0 AND m.proc=0 "
+        f"AND m.`from`={int(wref)}),0)"
+        f"+IFNULL((SELECT SUM(m2.ref) FROM {TAG}_movement m2 "
+        f"WHERE m2.sort_type=2 AND m2.proc=0 AND m2.`to`={int(wref)}),0);")
+    used = int(float(used[0][0])) if used else 0
+    return max(0, lvl - used) * 1500
+
+
 def cmd_send(rc, args):
     """市场运资源到自己的另一个村（build.php ft=mk1，不花金币）。"""
     import re
@@ -1251,6 +1282,10 @@ def cmd_send(rc, args):
     have = [int(float(s[4])), int(float(s[5])), int(float(s[6])), int(float(s[7]))]
     if any(n > h for n, h in zip(need, have)):
         raise SystemExit("出发村资源不足，取消。")
+    cap = _merchant_capacity(rc, src)
+    if cap is not None and sum(need) > cap:
+        raise SystemExit(f"商队不够：市场可用 {cap // 1500} 个商人 ×1500 = {cap:,}，"
+                         f"这次要运 {sum(need):,}，请拆单或减量。")
     if not args.yes:
         print("dry-run：加 --yes 才真正运出。")
         return
@@ -1259,18 +1294,24 @@ def cmd_send(rc, args):
     data = {"id": slot, "ft": "mk1", "getwref": dst, "r1": args.wood, "r2": args.clay,
             "r3": args.iron, "r4": args.crop, "send3": args.trips, "s1": "ok"}
     parts = " ".join(f'--data-urlencode "{k}={v}"' for k, v in data.items())
+    prev = rc.sql(f"SELECT IFNULL(MAX(moveid),0) FROM {TAG}_movement;")
+    before = int(float(prev[0][0])) if prev else 0
     html = rc.run(f'{CURL} -b {JAR} -c {JAR} -L -X POST "{BASE}/build.php" {parts}')
-    errs = re.findall(r'class="error"[^>]*>([^<]+)', html)
+    # 错误信息是 <span class="error"><b>商人不足</b></span>，要连内层标签一起剥
+    errs = [re.sub(r"<[^>]+>", "", e).strip()
+            for e in re.findall(r'class="error"[^>]*>(.*?)</span>', html, re.S)]
+    errs = [e for e in errs if e]
     mv = rc.sql(f"SELECT moveid,sort_type,`from`,`to`,proc,"
                 f"GREATEST(0,endtime-UNIX_TIMESTAMP()) FROM {TAG}_movement "
-                f"WHERE `from`={src} AND `to`={dst} ORDER BY moveid DESC LIMIT 1;")
+                f"WHERE moveid>{before} AND `from`={src} AND `to`={dst} "
+                f"ORDER BY moveid DESC LIMIT 1;")
     if errs:
         print("⚠ 游戏返回：" + "; ".join(errs[:3]))
     if mv:
         print(f"✓ 已运出：movement {mv[0][0]}  类型{mv[0][1]}  "
               f"约 {(int(float(mv[0][5]))+59)//60} 分钟到达")
-    else:
-        print("⚠ 没看到对应行军，可能商队不够或市场条件不满足。")
+    elif not errs:
+        print("⚠ 没看到对应行军，但游戏也没报错；请用 SQL 复核。")
 
 
 def _a2b_post(rc, data):
@@ -1352,7 +1393,8 @@ def cmd_attack(rc, args):
     ck = re.search(r'name="ckey" value="([^"]+)"', html)
     if not m:
         print("⚠ 第一步没有拿到确认令牌，可能兵力不足/目标无效/集结点缺失。")
-        err = re.findall(r'class="error"[^>]*>([^<]+)', html)
+        err = [re.sub(r"<[^>]+>", "", e).strip()
+               for e in re.findall(r'class="error"[^>]*>(.*?)</span>', html, re.S)]
         if err:
             print("  游戏返回：" + "; ".join(err[:3]))
         return
@@ -1363,7 +1405,8 @@ def cmd_attack(rc, args):
              "timestamp_checksum": checksum, "ckey": ck.group(1) if ck else "",
              "id": "39", "spy": args.spy, **units}
     html2 = _a2b_post(rc, step2)
-    errs = re.findall(r'class="error"[^>]*>([^<]+)', html2)
+    errs = [re.sub(r"<[^>]+>", "", e).strip()
+            for e in re.findall(r'class="error"[^>]*>(.*?)</span>', html2, re.S)]
     if errs:
         print("⚠ 第二步被拒：" + "; ".join(errs[:3]))
         return

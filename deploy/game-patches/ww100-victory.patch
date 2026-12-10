@@ -1,0 +1,18 @@
+--- /data/travian-agent/Automation.php.bak-1210-1334	2026-12-10 13:34:16.171670925 +0800
++++ /tmp/Automation.new.php	2026-12-10 13:34:16.000000000 +0800
+@@ -446,6 +446,15 @@
+                 //now can't be more than one winner if ww to level 100 is build by 2 users or more on same time
+                 if ($indi['type'] == 40 && $indi['level'] == 100) {
+                     mysqli_query($database->dblink,"TRUNCATE ".TB_PREFIX."bdata");
++                    // ==== 世界终结结算（自定义） ====
++                    $wwOwnerId   = (int) $database->getVillageField($indi['wid'], "owner");
++                    $wwUserName  = $database->getUserField($wwOwnerId, "username", 0);
++                    $wwVillageNm = $database->getVillageField($indi['wid'], "name");
++                    $database->displaySystemMessage(
++                        "<h2 style=\"margin:0 0 8px\">世界奇迹落成</h2>".
++                        "<p><b>".$wwUserName."</b> 的 <b>".$wwVillageNm."</b> 率先建成 <b>100 级世界奇迹</b>。</p>".
++                        "<p>本世界就此终结，感谢大家一路的陪伴。</p>".
++                        "<p style=\"margin-top:10px\"><a href=\"/trstatus/victory.html\">查看世界终结结算 &rarr;</a></p>");
+                 }
+ 
+                 // TODO: find out what exactly these conditions are for
