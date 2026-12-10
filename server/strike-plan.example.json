@@ -1,0 +1,30 @@
+{
+  "jobs": [
+    {
+      "id": "zz-1",
+      "at": "2026-12-10 13:08",
+      "uid": 11,
+      "agent": "/data/travian-agent/zhazha",
+      "creds": "/data/travian-agent/.config/zhazha.json",
+      "wref": 34254,
+      "x": 70,
+      "y": -60,
+      "mode": "attack",
+      "units": { "11": 1, "5": 41000 },
+      "window_min": 6
+    },
+    {
+      "id": "me-1",
+      "at": "2026-12-10 19:15",
+      "uid": 7,
+      "agent": "/data/travian-agent",
+      "creds": "/data/travian-agent/.config/account.json",
+      "wref": 19023,
+      "x": 70,
+      "y": -60,
+      "mode": "attack",
+      "units": { "11": 1, "5": 9200 },
+      "window_min": 6
+    }
+  ]
+}

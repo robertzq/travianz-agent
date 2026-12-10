@@ -17,6 +17,7 @@
 | `server/endgame.py` | 末盘监控 + 娜塔反扑预警 + 胜利结算页 | ✅ |
 | `server/export_viz.py` | 态势图导出（只读 DB） | ✅ |
 | `viz/` | 态势图前端（v2，`/trstatus/`） | ✅ |
+| `server/strike-plan.example.json` | 出兵计划模板 | ✅ 抄一份改成新世界 |
 | `deploy/game-patches/` | 对游戏源码的补丁 | ✅ 需要重新打 |
 | `STRATEGY.md` | 战略手册（规则、公式、机制） | ✅ 大部分通用 |
 
@@ -56,6 +57,9 @@ docker exec travianz-web php -l /var/www/html/GameEngine/Automation.php
 | `viz` | 无硬编码 DB | — | 只读 `data.js` |
 
 命令里 `s4343_` 出现的位置：`server/*.py`、`tv`（`TAG` 常量）、SQL 脚本。
+
+> `strike.py` 的 `ACCOUNTS` 表把 uid 映射到账号目录/凭据（7 主号、10 鱼、11 zhazha、15 lucky）。
+> 新世界 uid 会变，**先改这张表**；计划里每条任务也建议显式带 `agent` / `creds`。
 
 ---
 
