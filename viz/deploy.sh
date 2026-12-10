@@ -5,7 +5,7 @@
 #
 # 做三件事：
 #   1. 备份并替换 /data/travian-agent/export_viz.py
-#   2. 推送前端到 /data/profile/trstatus/v2/
+#   2. 推送前端到 /data/profile/trstatus/（nginx 直接服务该目录）
 #   3. 跑一次导出，生成 data.js / history.json
 set -euo pipefail
 
@@ -41,13 +41,13 @@ push "$EXPORT" "/tmp/export_viz.py.new"
   chmod 755 /data/travian-agent/export_viz.py"
 
 echo "[2/3] 前端"
-"$SWAS" "mkdir -p /data/profile/trstatus/v2"
+"$SWAS" "cd /data/profile/trstatus && for f in index.html app.js style.css; do cp \$f \$f.bak-\$(date +%m%d-%H%M) 2>/dev/null || true; done"
 for f in index.html app.js style.css; do
-  push "$WEB/$f" "/data/profile/trstatus/v2/$f"
+  push "$WEB/$f" "/data/profile/trstatus/$f"
 done
 
 echo "[3/3] 跑一次导出"
 "$SWAS" "cd /data/travian-agent && python3 export_viz.py 2>&1 | tail -2 && \
   ls -l /data/profile/trstatus/data.js /data/profile/trstatus/history.json"
 
-echo "完成：https://www.rbthusky.cn/trstatus/v2/"
+echo "完成：https://www.rbthusky.cn/trstatus/"
