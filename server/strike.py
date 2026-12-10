@@ -34,6 +34,10 @@ STATE = os.environ.get("STRIKE_STATE", AGENT + "/strike-state.json")
 LOG = os.environ.get("STRIKE_LOG", AGENT + "/strike.log")
 
 MODE_CODE = {"attack": "3", "raid": "4", "reinforce": "2"}
+
+# 允许开火的非娜塔目标：只放"死号农场"（连续 30 天以上没登录的号）。
+# 武安君(8)、Istanbul(17) 和所有活人永远不在白名单里。
+FARM_UIDS = {12, 18, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35}
 MODE_CN = {"3": "攻击", "4": "掠夺", "2": "增援"}
 
 
@@ -208,8 +212,9 @@ def do_send(job):
 
     tgt = village_info(wid)
     if mode in ("3", "4"):
-        if not tgt or tgt["owner"] != 3:
-            return False, "安全拦截：目标 %d 归属 %s，不是娜塔族(3)" % (wid, tgt and tgt["owner"])
+        owner = tgt and int(tgt["owner"])
+        if owner != 3 and owner not in FARM_UIDS:
+            return False, "安全拦截：目标 %d 归属 %s，既不是娜塔族(3)也不在农场白名单" % (wid, owner)
     elif tgt and tgt["owner"] != uid:
         return False, "安全拦截：增援目标归属 %s，不是本账号" % tgt["owner"]
 
@@ -374,8 +379,12 @@ def check(now=None, out=None):
             need, "，缺：" + "; ".join(lack) if lack else "，兵力充足"))
         if need.get("11"):
             out.append("  英雄：%s" % ("在村 ✓" if hero_ok else "不在村 ✗（%s）" % (hero and hero["wref"])))
-        if wid and tgt and tgt["owner"] != 3 and mode in ("3", "4"):
-            out.append("  ✗ 安全：目标不是娜塔族，不会开火")
+        if wid and tgt and mode in ("3", "4"):
+            own = int(tgt["owner"])
+            if own != 3 and own not in FARM_UIDS:
+                out.append("  ✗ 安全：目标归属 %s，不在开火白名单" % own)
+            elif own != 3:
+                out.append("  ✓ 农场目标（死号 %s）" % own)
 
 
 def report():

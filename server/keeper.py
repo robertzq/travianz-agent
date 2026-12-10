@@ -88,11 +88,18 @@ def sh(cmd, timeout=120):
         return ""
 
 
+_SQL_SEQ = [0]
+
+
 def sql(q):
-    b64 = base64.b64encode(q.encode()).decode()
-    cmd = ("printf %%s '%s' | base64 -d > /tmp/k.sql && docker exec -i travianz-db "
-           "mariadb -utravianz -ptravianzpass -h127.0.0.1 --default-character-set=utf8mb4 -N -B travian < /tmp/k.sql") % b64
-    out = sh(cmd)
+    # 临时文件名必须唯一：以前固定 /tmp/k.sql，两个脚本同时跑会互相覆盖，
+    # 结果就是"用 A 村的查询结果去决定 B 村发兵"（18:40 真踩到过一次）。
+    _SQL_SEQ[0] += 1
+    tmp = "/tmp/k-%d-%d.sql" % (os.getpid(), _SQL_SEQ[0])
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(q)
+    out = sh("docker exec -i travianz-db mariadb -utravianz -ptravianzpass -h127.0.0.1 "
+             "--default-character-set=utf8mb4 -N -B travian < %s; rm -f %s" % (tmp, tmp))
     return [ln.split("\t") for ln in out.splitlines() if ln.strip()]
 
 
@@ -351,10 +358,11 @@ def autobuild():
             continue
         for (score, slot, page, desc, newtype) in plan_village(v, plus_ok):
             curl('-b %s -c %s -L -o /dev/null "%s/dorf1.php?newdid=%s"' % (JAR, JAR, BASE, v["wref"]))
-            curl('-b %s -c %s -o /tmp/k_page.html "%s/build.php?id=%s"' % (JAR, JAR, BASE, slot))
+            pg = "/tmp/k_page-%d.html" % os.getpid()
+            curl('-b %s -c %s -o %s "%s/build.php?id=%s"' % (JAR, JAR, pg, BASE, slot))
             page_html = ""
             try:
-                page_html = open("/tmp/k_page.html", encoding="utf-8", errors="replace").read()
+                page_html = open(pg, encoding="utf-8", errors="replace").read()
             except Exception:
                 pass
             if "足够的资源" in page_html:
