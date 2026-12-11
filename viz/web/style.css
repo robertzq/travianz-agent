@@ -373,9 +373,9 @@ a.pill{text-decoration:none}
 }
 
 /* ---- 回归摘要 + 现在就做 ---- */
-.digest-card{grid-column:1 / -1;grid-row:1;padding:10px 13px;display:flex;gap:16px;align-items:flex-start}
-.dg-main{flex:1;min-width:0}
-.dg-head{display:flex;align-items:baseline;gap:8px;margin-bottom:5px}
+.digest-card{grid-column:1 / -1;grid-row:1;padding:10px 13px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-start}
+.dg-main{flex:1 1 420px;min-width:0}
+.dg-head{display:flex;align-items:baseline;gap:8px;margin-bottom:5px;white-space:nowrap}
 .dg-head b{font-size:12px;color:#dbe6ea}
 .dg-head em{font-style:normal;font-size:9.5px;color:var(--dim2)}
 .dg-win{margin-left:auto;display:flex;gap:3px}
@@ -388,7 +388,7 @@ a.pill{text-decoration:none}
 .dg-row span{color:#c9d6db}
 .dg-row i{font-style:normal;color:var(--teal);font-size:9.5px}
 .dg-row i.warn{color:#e0a24e}
-.dg-next{flex:1.2;min-width:0;border-left:1px solid rgba(255,255,255,.06);padding-left:16px}
+.dg-next{flex:1 1 300px;min-width:0;border-left:1px solid rgba(255,255,255,.06);padding-left:16px}
 .dg-next h4{margin:0 0 4px;font-size:9px;letter-spacing:.12em;color:var(--gold2);font-weight:600}
 .dg-act{font-size:11px;color:#dbe6ea;line-height:1.45;margin-bottom:5px}
 .dg-act .k{color:var(--teal);font-weight:600;margin-right:4px}
@@ -396,6 +396,59 @@ a.pill{text-decoration:none}
 .dg-act .auto{font-size:8.5px;padding:0 4px;border-radius:4px;margin-left:4px;
   background:rgba(79,209,197,.14);color:var(--teal);vertical-align:1px}
 .dg-act.alt .k{color:var(--dim)}
+
+/* ---- 最近战报 + 战报动画 ---- */
+.dg-battles{flex:1 1 100%;border-top:1px solid rgba(255,255,255,.06);margin-top:2px;padding-top:7px;
+  display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:none}
+.dg-battles::-webkit-scrollbar{display:none}
+.dg-battles .dg-lbl{font-size:9px;letter-spacing:.12em;color:var(--gold2);flex:0 0 auto}
+.bt-chip{flex:0 0 auto;display:flex;flex-direction:column;gap:1px;text-align:left;font:inherit;
+  padding:4px 8px;border-radius:7px;border:1px solid rgba(79,209,197,.25);
+  background:rgba(79,209,197,.07);color:#c9d6db;cursor:pointer;max-width:215px}
+.bt-chip time{font-size:8.5px;color:var(--dim2);font-variant-numeric:tabular-nums}
+.bt-chip b{font-size:10px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bt-chip em{font-style:normal;font-size:9px;color:var(--teal)}
+.bt-chip.bad{border-color:rgba(224,90,78,.32);background:rgba(224,90,78,.07)}
+.bt-chip.bad em{color:#f0a29a}
+.bt-chip:hover{border-color:var(--teal);color:#eaf6f6}
+
+.bt-overlay{position:fixed;inset:0;z-index:60;display:grid;place-items:center;
+  background:rgba(4,10,12,.78);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+  animation:bt-fade .18s ease}
+@keyframes bt-fade{from{opacity:0}to{opacity:1}}
+.bt-panel{position:relative;width:min(430px,92vw);padding:14px 16px 18px;border-radius:14px;
+  background:linear-gradient(180deg,#0e1c1f,#0a1416);border:1px solid var(--line2);
+  box-shadow:0 24px 60px rgba(0,0,0,.6);overflow:hidden}
+.bt-panel.clash{animation:bt-shake .22s ease 2}
+@keyframes bt-shake{0%,100%{transform:translate(0,0)}25%{transform:translate(-3px,1px)}75%{transform:translate(3px,-1px)}}
+.bt-head{display:flex;align-items:baseline;gap:8px;margin-bottom:12px}
+.bt-head b{font-size:12px;color:#dbe6ea}
+.bt-head b span{color:var(--gold2);margin:0 2px}
+.bt-head em{font-style:normal;font-size:9.5px;color:var(--dim2);margin-left:auto}
+.bt-close{border:0;background:none;color:var(--dim2);font-size:13px;cursor:pointer;padding:0 2px}
+.bt-close:hover{color:var(--txt)}
+.bt-stage{display:grid;grid-template-columns:1fr 26px 1fr;gap:8px;align-items:center}
+.bt-side .bt-lbl{display:flex;gap:6px;align-items:baseline;font-size:9.5px;color:var(--dim2);margin-bottom:4px}
+.bt-side .bt-lbl b{color:#c9d6db;font-variant-numeric:tabular-nums}
+.bt-bar{height:9px;border-radius:5px;background:#121e22;overflow:hidden;border:1px solid rgba(255,255,255,.04)}
+.bt-bar i{display:block;height:100%;width:0;transition:width .7s cubic-bezier(.2,.7,.2,1)}
+.bt-side.us .bt-bar i{background:linear-gradient(90deg,#2f7f76,#4fd1c5)}
+.bt-side.them .bt-bar{transform:scaleX(-1)}
+.bt-side.them .bt-bar i{background:linear-gradient(90deg,#8f2c2c,#e05a4e)}
+.bt-side.them .bt-lbl{flex-direction:row-reverse;justify-content:flex-start}
+.bt-vs{text-align:center;font-size:16px;color:var(--dim2);transition:transform .2s}
+.bt-panel.clash .bt-vs{transform:scale(1.6);color:var(--gold2)}
+.bt-log{min-height:72px;margin-top:12px;display:flex;flex-direction:column;gap:4px;font-size:10.5px;color:var(--dim)}
+.bt-log b{color:#dbe6ea;font-variant-numeric:tabular-nums}
+.bt-log span{color:var(--dim2);font-size:9px;margin-left:4px}
+.bt-log .bad b{color:#f0a29a}
+.bt-log .good b{color:var(--teal)}
+.bt-log .loot b{color:var(--gold2)}
+.bt-stamp{position:absolute;right:16px;top:56%;transform:rotate(-9deg) scale(1.8);
+  font-size:26px;font-weight:800;letter-spacing:.12em;padding:3px 14px;border:3px solid currentColor;
+  border-radius:8px;color:var(--gold2);opacity:0;pointer-events:none;
+  transition:opacity .22s ease,transform .28s cubic-bezier(.2,1.4,.4,1)}
+.bt-panel.done .bt-stamp{opacity:.92;transform:rotate(-9deg) scale(1)}
 
 /* ---- 任务链 ---- */
 #quests .q{display:grid;grid-template-columns:14px minmax(0,1fr) 52px;gap:6px;align-items:center;
@@ -411,6 +464,14 @@ a.pill{text-decoration:none}
 
 @media (max-width:760px){
   .digest-card{flex-direction:column;gap:8px}
+  .dg-main,.dg-next,.dg-battles{flex:0 0 auto;width:100%}
+  .dg-head{flex-wrap:wrap;white-space:normal}
+  .dg-rows{flex-direction:column;gap:3px}
+  .dg-row span{flex:1 1 auto;min-width:0;white-space:normal}
+  .dg-win{margin-left:0}
+  .dg-row{flex-wrap:wrap}
+  .dg-next{border-left:0;padding-left:0;border-top:1px solid rgba(255,255,255,.06);padding-top:7px}
+  .bt-stamp{font-size:21px}
   .dg-next{border-left:0;padding-left:0;border-top:1px solid rgba(255,255,255,.06);padding-top:7px}
 }
 

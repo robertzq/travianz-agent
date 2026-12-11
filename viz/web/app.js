@@ -634,6 +634,113 @@ function sinceText() {
   return h < 48 ? Math.round(h) + " 小时" : Math.round(h / 24) + " 天";
 }
 
+/* ------------------------------------------------------------------ 战报动画（M4） */
+function battleTitle(b) {
+  const loot = (b.loot || []).reduce((a, x) => a + x, 0);
+  return `${b.myDead ? "损 " + fmtCN(b.myDead) : "零损"} · ${loot ? "缴获 " + fmtCN(loot) : "无缴获"}`;
+}
+
+function battleChips() {
+  const bs = D.battles || [];
+  if (!bs.length) return "";
+  const chips = bs.map((b) => {
+    const bad = b.side === "def";
+    return `<button class="bt-chip ${bad ? "bad" : ""}" data-bt="${b.id}">
+      <time>${md(b.t)} ${hhmm(b.t)}</time>
+      <b>${esc(b.from)} → ${esc(b.to)}</b>
+      <em>${esc(b.res)}</em>
+    </button>`;
+  }).join("");
+  return `<div class="dg-battles"><span class="dg-lbl">最近战报</span>${chips}</div>`;
+}
+
+function playBattle(b) {
+  const old = document.querySelector(".bt-overlay");
+  if (old) old.remove();
+  const my = b.my || 0, myDead = b.myDead || 0;
+  const th = b.their || 0, thDead = b.theirDead || 0;
+  const myLeft = Math.max(0, my - myDead);
+  const thLeft = Math.max(0, th - thDead);
+  const loot = (b.loot || []).reduce((a, x) => a + x, 0);
+  const usName = b.side === "atk" ? "我方" : "我方守军";
+  const thName = b.side === "atk" ? "守军" : "来犯";
+
+  const ov = document.createElement("div");
+  ov.className = "bt-overlay";
+  ov.innerHTML = `<div class="bt-panel">
+      <div class="bt-head">
+        <b>${esc(b.from)} <span>→</span> ${esc(b.to)}</b>
+        <em>${md(b.t)} ${hhmm(b.t)}</em>
+        <button class="bt-close" title="关闭">✕</button>
+      </div>
+      <div class="bt-stage">
+        <div class="bt-side us">
+          <div class="bt-lbl"><span>${usName}</span><b>${fmtInt(my)}</b></div>
+          <div class="bt-bar"><i></i></div>
+        </div>
+        <div class="bt-vs">⚔</div>
+        <div class="bt-side them">
+          <div class="bt-lbl"><span>${thName}</span><b>${fmtInt(th)}</b></div>
+          <div class="bt-bar"><i></i></div>
+        </div>
+      </div>
+      <div class="bt-log"></div>
+      <div class="bt-stamp">${esc(b.res || "")}</div>
+    </div>`;
+  document.body.appendChild(ov);
+
+  const panel = ov.querySelector(".bt-panel");
+  const usBar = ov.querySelector(".bt-side.us .bt-bar i");
+  const thBar = ov.querySelector(".bt-side.them .bt-bar i");
+  const usNum = ov.querySelector(".bt-side.us .bt-lbl b");
+  const thNum = ov.querySelector(".bt-side.them .bt-lbl b");
+  const log = ov.querySelector(".bt-log");
+  const timers = [];
+  const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const stop = () => timers.forEach(clearTimeout);
+
+  const close = () => { stop(); ov.remove(); };
+  ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+  ov.querySelector(".bt-close").onclick = close;
+  document.addEventListener("keydown", function esc(e) {
+    if (e.key === "Escape") { close(); document.removeEventListener("keydown", esc); }
+  });
+
+  usBar.style.width = "0%";
+  thBar.style.width = "0%";
+  at(60, () => { usBar.style.width = "100%"; thBar.style.width = "100%"; });
+  at(820, () => {
+    panel.classList.add("clash");
+    log.innerHTML = `<div>⚔ 接战</div>`;
+  });
+  at(980, () => {
+    usBar.style.width = pct(myLeft, my) + "%";
+    thBar.style.width = pct(thLeft, th) + "%";
+    usNum.textContent = fmtInt(myLeft);
+    thNum.textContent = fmtInt(thLeft);
+  });
+  at(1150, () => {
+    log.innerHTML = `<div class="bad">我方损失 <b>${fmtInt(myDead)}</b>
+      <span>${pct(myDead, my)}%</span></div>`;
+  });
+  at(1420, () => {
+    log.innerHTML += `<div class="good">${b.side === "atk" ? "敌方" : "来犯"}损失 <b>${fmtInt(thDead)}</b>
+      <span>${pct(thDead, th)}%</span></div>`;
+  });
+  at(1700, () => {
+    if (loot) {
+      log.innerHTML += `<div class="loot">${b.side === "atk" ? "缴获" : "被抢"}
+        <b>${fmtCN(loot)}</b> <span>木 ${fmtCN(b.loot[0])} · 泥 ${fmtCN(b.loot[1])} · 铁 ${fmtCN(b.loot[2])}${b.loot[3] ? " · 粮 " + fmtCN(b.loot[3]) : ""}</span></div>`;
+    }
+  });
+  at(2150, () => panel.classList.add("done"));
+}
+
+function pct(a, b) {
+  if (!b) return 0;
+  return Math.max(0, Math.min(100, Math.round((a / b) * 1000) / 10));
+}
+
 function renderDigest() {
   const box = $("#digest");
   if (!box) return;
@@ -680,10 +787,17 @@ function renderDigest() {
         <em>只看变化，不用点</em><div class="dg-win">${chips}</div></div>
       <div class="dg-rows">${rows.map((r) => `<div class="dg-row"><b>${r[0]}</b><span>${r[1]}</span><i>${r[2]}</i></div>`).join("")}</div>
     </div>
-    <div class="dg-next"><h4>现在就做</h4>${act(nx.primary)}${act(nx.secondary, 1)}</div>`;
+    <div class="dg-next"><h4>现在就做</h4>${act(nx.primary)}${act(nx.secondary, 1)}</div>` +
+    battleChips();
 
   box.querySelectorAll(".dg-win button").forEach((b) => {
     b.onclick = () => { dgWin = Number(b.dataset.h); renderDigest(); };
+  });
+  box.querySelectorAll(".bt-chip").forEach((el) => {
+    el.onclick = () => {
+      const b = (D.battles || []).find((x) => String(x.id) === el.dataset.bt);
+      if (b) playBattle(b);
+    };
   });
 }
 
@@ -1063,6 +1177,12 @@ function boot() {
   tick();
   setInterval(tick, 1000);
   localStorage.setItem("sv_last", String(Math.floor(Date.now() / 1000)));
+  // 深链接：#bt-3 直接播第 3 条战报（分享/自测用）
+  const m = String(location.hash || "").match(/^#bt-(\d+)$/);
+  if (m) {
+    const b = (D.battles || []).find((x) => String(x.id) === m[1]);
+    if (b) playBattle(b);
+  }
   window.addEventListener("resize", () => { resize(); placeBrief(); });
   fetch("victory.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((v) => {
     if (!v) return;

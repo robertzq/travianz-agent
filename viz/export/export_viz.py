@@ -486,6 +486,111 @@ except Exception as exc:
     print("warn: history failed:", exc, file=sys.stderr)
 
 # =====================================================================
+# 最近战报（M4）：解码 ndata 的攻击报告
+# =====================================================================
+def _s(parts, a, b):
+    tot = 0
+    for x in parts[a:b]:
+        try:
+            tot += int(float(x))
+        except Exception:
+            pass
+    return tot
+
+
+def _parse_battle(data):
+    """ndata.data 的布局（Automation.php:2273）：
+       0 uid 1 村 2 部落 | 3-12 出兵 13-22 阵亡 | 23-26 缴获 | 27 bounty
+       28 防守方 uid 29 村 30 名 | 34 防守部落 | 之后 6 组「10 兵 + 10 死 + 1 标记」
+    """
+    p = (data or "").split(",")
+    if len(p) < 56:
+        return None
+    try:
+        atk = _s(p, 3, 13)
+        atk_dead = _s(p, 13, 23)
+        loot = [_s(p, 23 + i, 24 + i) for i in range(4)]
+        d_owner = int(float(p[28]))
+        d_wref = int(float(p[29]))
+        d_name = p[30].strip()
+    except Exception:
+        return None
+    d_sum = d_dead = 0
+    for k in range(6):
+        base = 35 + k * 21
+        d_sum += _s(p, base, base + 10)
+        d_dead += _s(p, base + 10, base + 20)
+    return {"atk": atk, "atkDead": atk_dead, "loot": loot,
+            "dOwner": d_owner, "dWref": d_wref, "dName": d_name,
+            "def": d_sum, "defDead": d_dead}
+
+
+battles = []
+try:
+    ally = ",".join(str(u) for u in ALLY)
+    rows = sql("SELECT n.topic,n.time,n.data FROM %sndata n "
+               "WHERE n.uid IN (%s) AND n.topic LIKE '%%attacks%%' "
+               "ORDER BY n.time DESC LIMIT 40;" % (TAG, ally))
+    seen = set()
+    for topic, t, data in rows:
+        key = (int(t) // 60, topic)
+        if key in seen:
+            continue
+        b = _parse_battle(data)
+        if not b:
+            continue
+        # 报告是发给"参战的一方"，所以 uid 过滤已保证其中一方是我们；
+        # 用数据里的攻方 uid 判断方向。
+        f_owner = None
+        try:
+            f_owner = int(float(data.split(",")[0]))
+        except Exception:
+            pass
+        side = "atk" if f_owner in ALLY else "def"
+        if side == "atk":
+            mine, mine_dead, theirs, theirs_dead = b["atk"], b["atkDead"], b["def"], b["defDead"]
+            fv = by_id.get(int(float(data.split(",")[1]))) if data else None
+            fname = fv["name"] if fv else topic.split(" attacks ")[0]
+            tname = b["dName"] or topic.split(" attacks ")[-1]
+            tvid = b["dWref"]
+        else:
+            mine, mine_dead, theirs, theirs_dead = b["def"], b["defDead"], b["atk"], b["atkDead"]
+            dv = by_id.get(b["dWref"])
+            fowner_v = by_id.get(int(float(data.split(",")[1])))
+            fname = fowner_v["name"] if fowner_v else topic.split(" attacks ")[0]
+            tname = dv["name"] if dv else b["dName"]
+            tvid = b["dWref"]
+        if not mine and not theirs:
+            continue
+        loot_sum = sum(b["loot"])
+        if theirs and theirs_dead >= theirs:
+            res = "全歼"
+        elif not theirs:
+            res = "空村" if loot_sum else "无守军"
+        elif mine and mine_dead / float(mine) < 0.15:
+            res = "大胜"
+        elif mine and mine_dead / float(mine) < 0.4:
+            res = "惨胜"
+        elif loot_sum:
+            res = "得手"
+        else:
+            res = "失利"
+        tv = by_id.get(tvid) or {}
+        battles.append({
+            "id": len(battles) + 1, "t": int(t), "topic": topic,
+            "from": fname, "to": tname, "x": tv.get("x"), "y": tv.get("y"),
+            "side": side, "my": mine, "myDead": mine_dead,
+            "their": theirs, "theirDead": theirs_dead,
+            "loot": b["loot"], "res": res,
+        })
+        seen.add(key)
+        if len(battles) >= 5:
+            break
+except Exception as exc:
+    print("warn: battles failed:", exc, file=sys.stderr)
+out["battles"] = battles
+
+# =====================================================================
 # 回归摘要 / 下一步 / 任务链（M0 / M1 / M5）
 # =====================================================================
 LOG_DIR = "/data/travian-agent"
