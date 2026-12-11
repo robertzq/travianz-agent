@@ -256,7 +256,7 @@ def build_ops():
     state = _ops_load("/data/travian-agent/strike-state.json")
     jobs_in = []
     for j in (plan.get("jobs") or []):
-        if j.get("mode") != "attack":
+        if j.get("mode") not in ("attack", "raid"):
             continue
         uid = int(j.get("uid") or 7)
         jobs_in.append({"id": str(j.get("id")), "side": "zz" if uid == 11 else "me", "uid": uid,
@@ -270,7 +270,9 @@ def build_ops():
                         "mins": j.get("mins"), "troops": j.get("troops"), "hero": j.get("hero")})
     if not jobs_in:
         return None
-    tx, ty = jobs_in[0]["x"], jobs_in[0]["y"]
+    _pend = [j for j in jobs_in if not (state.get(j["id"]) or {}).get("done")]
+    _cur = _pend[-1] if _pend else jobs_in[-1]
+    tx, ty = _cur["x"], _cur["y"]
     r = sql("SELECT v.wref FROM %svdata v JOIN %swdata w ON w.id=v.wref WHERE w.x=%d AND w.y=%d;" % (TAG, TAG, tx, ty))
     if not r:
         return None
@@ -314,6 +316,13 @@ try:
 except Exception as exc:
     print("warn: build_ops failed:", exc, file=sys.stderr)
     out["ops"] = None
+
+try:
+    import json as _json_s
+    out["strategy"] = _json_s.load(open("/data/travian-agent/strategy.json", encoding="utf-8"))
+except Exception as exc:
+    print("warn: strategy load failed:", exc, file=sys.stderr)
+    out["strategy"] = None
 
 now = int(time.time())
 out["gold"] = int(num(sql("SELECT gold FROM %susers WHERE id=7;" % TAG)[0][0]))

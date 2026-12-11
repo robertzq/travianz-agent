@@ -739,6 +739,31 @@ function opCountdown(dep, now) {
   return (h ? h + ":" : "") + String(m).padStart(2, "0") + ":" + String(x).padStart(2, "0");
 }
 
+function renderStrategy() {
+  const box = $("#strategy");
+  const S = D.strategy;
+  if (!S) {
+    box.innerHTML = "<h3>战略路线</h3><div class='m' style='color:var(--dim2)'>暂无战略数据（strategy.json 未加载）</div>";
+    return;
+  }
+  const ph = (S.phases || []).map((p) => {
+    const cls = p.status === "active" ? "on" : "";
+    return `<div class="ph ${cls}"><b>${esc(p.id)}</b><span>${esc(p.name)}</span><em>${esc(p.window || "")}</em></div>`;
+  }).join("");
+  const dec = (S.decisions || []).map((d) => {
+    const on = d.status === "active";
+    const tag = on ? "执行中" : "已定";
+    return `<div class="dec ${on ? "on" : ""}"><div class="t"><b>${esc(d.title)}</b><i>${tag}</i></div>` +
+      `<div class="r">${esc(d.reason)}</div></div>`;
+  }).join("");
+  const dont = (S.dont || []).length
+    ? `<div class="dont"><b>不做：</b>${(S.dont || []).map(esc).join(" · ")}</div>` : "";
+  box.innerHTML = `<h3>战略路线 <span class="note">${esc(S.phase)} ${esc(S.phase_name)}</span></h3>` +
+    `<div class="ph-row">${ph}</div>` +
+    `<div class="goal">${esc(S.goal || "")}</div>` +
+    dec + dont;
+}
+
 function renderOps() {
   const box = $("#ops");
   if (!OPS) { box.innerHTML = "<h3>作战沙盘</h3><div class='m' style='color:var(--dim2)'>当前没有排定行动</div>"; return; }
@@ -1008,7 +1033,7 @@ function boot() {
   $("#mapSub").textContent =
     `201 座村庄 · 娜塔族 ${NATAR.length} · 快照 ${md(D.now)} ${hhmm(D.now)}` +
     (D.summary ? " · " + D.summary.stance : "");
-  renderSummary(); renderPower(); renderOps();
+  renderSummary(); renderStrategy(); renderPower(); renderOps();
   renderNatar(); renderWonder(); renderTicker(); renderLegend(); renderStats(); renderThreat();
   resize();
   loadHistory();
