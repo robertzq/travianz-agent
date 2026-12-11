@@ -613,6 +613,97 @@ function showInspect(vid) {
 }
 
 /* ------------------------------------------------------------------ 面板 */
+/* ------------------------------------------------------------------ 回归摘要（M0） */
+let dgWin = null;
+
+function pickDigest() {
+  const wins = (D.digest && D.digest.win) || [];
+  if (!wins.length) return null;
+  if (dgWin) return wins.find((w) => w.h === dgWin) || wins[0];
+  const last = Number(localStorage.getItem("sv_last") || 0);
+  const hours = last ? (Date.now() / 1000 - last) / 3600 : 0;
+  if (!last) return wins.find((w) => w.h === 6) || wins[0];
+  return wins.find((w) => w.h >= hours) || wins[wins.length - 1];
+}
+
+function sinceText() {
+  const last = Number(localStorage.getItem("sv_last") || 0);
+  if (!last) return "";
+  const h = (Date.now() / 1000 - last) / 3600;
+  if (h < 1) return "不到 1 小时";
+  return h < 48 ? Math.round(h) + " 小时" : Math.round(h / 24) + " 天";
+}
+
+function renderDigest() {
+  const box = $("#digest");
+  if (!box) return;
+  const dg = D.digest;
+  if (!dg || !(dg.win || []).length) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const w = pickDigest();
+  const now = dg.now || {};
+  const ww = (w && w.ww) || {};
+  const mil = (w && w.mil) || {};
+  const sup = (w && w.supply) || {};
+  const rows = [];
+
+  if (ww.from != null) {
+    const up = ww.to > ww.from;
+    rows.push(["奇迹", `Lv${ww.from} → <b>Lv${ww.to}</b>`, up ? "+" + (ww.to - ww.from) : ""]);
+  } else if (now.ww != null) {
+    rows.push(["奇迹", `Lv${now.ww}`, ""]);
+  }
+  if (w && w.res) {
+    const r = w.res;
+    rows.push(["材料", `木 +${fmtCN(r[0])} · 泥 +${fmtCN(r[1])} · 铁 +${fmtCN(r[2])}`, ""]);
+  } else if (now.res) {
+    rows.push(["材料", `木 ${fmtCN(now.res[0])} · 泥 ${fmtCN(now.res[1])} · 铁 ${fmtCN(now.res[2])}`, "对比数据积累中"]);
+  }
+  rows.push(["运力", `${sup.trips || 0} 车 · 木 ${fmtCN(sup.wood || 0)} / 泥 ${fmtCN(sup.clay || 0)} / 铁 ${fmtCN(sup.iron || 0)}`, ""]);
+  if (mil.troopsNow) {
+    const d = mil.troopsNow - (mil.troopsFrom || 0);
+    rows.push(["军情", `出击 ${mil.out || 0} 波 · 来袭 ${mil.in || 0} 波`, `兵力 ${d >= 0 ? "+" : ""}${fmtCN(d)}`]);
+  }
+  if (w) {
+    rows.push(["空转", w.idle > 0 ? `等料 ${w.idle} 小时` : "无", w.idle > 0 ? "需盯" : ""]);
+  }
+
+  const chips = [3, 6, 12, 24].map((h) =>
+    `<button data-h="${h}" class="${w && w.h === h ? "on" : ""}">${h}h</button>`).join("");
+  const nx = D.next || {};
+  const act = (a, alt) => a ? `<div class="dg-act ${alt ? "alt" : ""}">
+      <span class="k">${alt ? "备选" : "▸"} ${esc(a.title)}</span>${a.auto ? '<span class="auto">自动</span>' : ""}
+      <span class="d">${esc(a.detail || "")}</span></div>` : "";
+
+  box.innerHTML = `<div class="dg-main">
+      <div class="dg-head"><b>${sinceText() ? "你不在的 " + sinceText() : "最近 " + (w ? w.h : 6) + " 小时"}</b>
+        <em>只看变化，不用点</em><div class="dg-win">${chips}</div></div>
+      <div class="dg-rows">${rows.map((r) => `<div class="dg-row"><b>${r[0]}</b><span>${r[1]}</span><i>${r[2]}</i></div>`).join("")}</div>
+    </div>
+    <div class="dg-next"><h4>现在就做</h4>${act(nx.primary)}${act(nx.secondary, 1)}</div>`;
+
+  box.querySelectorAll(".dg-win button").forEach((b) => {
+    b.onclick = () => { dgWin = Number(b.dataset.h); renderDigest(); };
+  });
+}
+
+/* ------------------------------------------------------------------ 任务链（M5） */
+function renderQuests() {
+  const box = $("#quests");
+  if (!box) return;
+  const qs = D.quests || [];
+  if (!qs.length) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const S = D.strategy || {};
+  const done = qs.filter((q) => q.done).length;
+  const rows = qs.map((q) => `<div class="q ${q.done ? "done" : ""}">
+      <span class="k">${q.done ? "✅" : "▢"}</span>
+      <span class="t">${esc(q.title)}<em>${esc(q.note || "")}</em></span>
+      <span class="bar"><i style="width:${Math.round((q.prog || 0) * 100)}%"></i></span>
+    </div>`).join("");
+  box.innerHTML = `<h3>任务链 <span class="note">${esc(S.phase || "")} ${esc(S.phase_name || "")} · ${done}/${qs.length}</span></h3>` + rows;
+}
+
 function renderSummary() {
   const s = D.summary;
   const box = $("#summary");
@@ -965,11 +1056,13 @@ function boot() {
   $("#mapSub").textContent =
     `201 座村庄 · 娜塔族 ${NATAR.length} · 快照 ${md(D.now)} ${hhmm(D.now)}` +
     (D.summary ? " · " + D.summary.stance : "");
+  renderDigest(); renderQuests();
   renderSummary(); renderStrategy(); renderPower(); renderOps();
   renderNatar(); renderWonder(); renderTicker(); renderLegend(); renderStats(); renderThreat();
   resize();
   tick();
   setInterval(tick, 1000);
+  localStorage.setItem("sv_last", String(Math.floor(Date.now() / 1000)));
   window.addEventListener("resize", () => { resize(); placeBrief(); });
   fetch("victory.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((v) => {
     if (!v) return;

@@ -14,6 +14,7 @@
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -449,10 +450,18 @@ def hist_state(h):
     return st
 
 
+ally_res = [0, 0, 0, 0]
+for v in villages:
+    if v["owner"] in ALLY:
+        for i in range(4):
+            ally_res[i] += v["res"][i]
+my_lv = int((out.get("myww") or {}).get("level") or 0)
+
 try:
     prev = hist_state(hist) if hist.get("base") else {}
     if not hist.get("base"):
-        hist["base"] = {"t": now, "v": [[vid, s[0], s[1], s[2]] for vid, s in sorted(cur_state.items())]}
+        hist["base"] = {"t": now, "v": [[vid, s[0], s[1], s[2]] for vid, s in sorted(cur_state.items())],
+                        "a": ally_res, "w": my_lv}
         prev = dict(cur_state)
     changed = []
     for vid in sorted(cur_state):
@@ -461,7 +470,8 @@ try:
         if a != b:
             changed.append([vid, b[0], b[1], b[2]])
     # 兵力变动不一定变 pop/owner，所以还要单独比较
-    hist["frames"].append({"t": now, "c": changed})
+    # a = 我方四种资源总量，w = 我的奇迹等级（回归摘要要用）
+    hist["frames"].append({"t": now, "c": changed, "a": ally_res, "w": my_lv})
     while len(hist["frames"]) > MAX_FRAMES:
         # 把最老的一帧并进 base，保证 base + frames 始终可重建
         old = hist["frames"].pop(0)
@@ -474,6 +484,280 @@ try:
         json.dump(hist, f, ensure_ascii=False, separators=(",", ":"))
 except Exception as exc:
     print("warn: history failed:", exc, file=sys.stderr)
+
+# =====================================================================
+# 回归摘要 / 下一步 / 任务链（M0 / M1 / M5）
+# =====================================================================
+LOG_DIR = "/data/travian-agent"
+
+
+def _series(key):
+    """历史里某个标量随时间的变化：[(t, value)]。"""
+    pts = []
+    base = hist.get("base") or {}
+    if key in base:
+        pts.append((int(base.get("t") or 0), base[key]))
+    for fr in hist.get("frames") or []:
+        if key in fr:
+            pts.append((int(fr["t"]), fr[key]))
+    pts.sort()
+    return pts
+
+
+def _at(pts, ts):
+    val = None
+    for t, v in pts:
+        if t <= ts:
+            val = v
+        else:
+            break
+    return val
+
+
+def _state_at(ts):
+    st = {}
+    base = hist.get("base") or {}
+    if int(base.get("t") or 0) <= ts:
+        for row in base.get("v") or []:
+            st[int(row[0])] = row
+    for fr in hist.get("frames") or []:
+        if int(fr["t"]) > ts:
+            break
+        for row in fr.get("c") or []:
+            st[int(row[0])] = row
+    return st
+
+
+def _log_since(path, t0, needle=None):
+    """按 'MM-DD HH:MM:SS' 前缀过滤日志，返回命中行（时间戳, 行）。"""
+    hits = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^(\d\d-\d\d \d\d:\d\d:\d\d)", line)
+                if not m:
+                    continue
+                try:
+                    t = int(time.mktime(time.strptime("2026-" + m.group(1), "%Y-%m-%d %H:%M:%S")))
+                except Exception:
+                    continue
+                if t < t0:
+                    continue
+                if needle and needle not in line:
+                    continue
+                hits.append((t, line))
+    except Exception:
+        pass
+    return hits
+
+
+def _supply_since(t0):
+    trips = 0
+    acc = [0, 0, 0]
+    for _, line in _log_since(os.path.join(LOG_DIR, "ww-supply.log"), t0):
+        m = re.search(r"本轮共发 木 ([\d,]+) / 泥 ([\d,]+) / 铁 ([\d,]+)，去 (\d+) 个村", line)
+        if not m:
+            continue
+        acc[0] += int(m.group(1).replace(",", ""))
+        acc[1] += int(m.group(2).replace(",", ""))
+        acc[2] += int(m.group(3).replace(",", ""))
+        trips += int(m.group(4))
+    return {"trips": trips, "wood": acc[0], "clay": acc[1], "iron": acc[2]}
+
+
+def _idle_since(t0):
+    """奇迹等料的小时数（按小时去重，日志每 10 分钟一条会重复）+ 最近一次成功排产。"""
+    hours = set()
+    for t, _ in _log_since(os.path.join(LOG_DIR, "ww.log"), t0, "差料"):
+        hours.add(t // 3600)
+    last_ok = None
+    for t, _ in _log_since(os.path.join(LOG_DIR, "ww.log"), 0, "已排产"):
+        last_ok = t
+    return len(hours), last_ok
+
+
+def _ww_level_series():
+    """反推奇迹等级时间线。
+
+    三个来源：
+    - fdata.ww_lastupdate：本级完成的时间点（最可靠）
+    - ww.log「已排产 LvN，预计 ... 完成」：在造期间是 N-1
+    - 当前等级
+    """
+    pts = [(now, my_lv)]
+    lu = int((out.get("myww") or {}).get("updated") or 0)
+    if 0 < lu < now:
+        pts.append((lu, my_lv))
+        pts.append((0, max(0, my_lv - 1)))
+    for t, line in _log_since(os.path.join(LOG_DIR, "ww.log"), 0, "已排产"):
+        m = re.search(r"已排产 Lv(\d+)", line)
+        if not m:
+            continue
+        n = int(m.group(1))
+        pts.append((t, n - 1))
+        m2 = re.search(r"预计 (\d\d-\d\d \d\d:\d\d) 完成", line)
+        if m2:
+            try:
+                t2 = int(time.mktime(time.strptime("2026-" + m2.group(1), "%Y-%m-%d %H:%M")))
+                pts.append((t2, n))
+            except Exception:
+                pass
+    pts.sort()
+    return pts
+
+
+def _mil_since(t0):
+    ally = ",".join(str(u) for u in ALLY)
+    inc = sql("SELECT COUNT(*) FROM %sndata n JOIN %svdata v ON v.wref=n.toWref "
+              "WHERE v.owner IN (%s) AND n.topic LIKE '%%attacks%%' AND n.time>%d;"
+              % (TAG, TAG, ally, t0))
+    outg = sql("SELECT COUNT(*) FROM %sndata n JOIN %svdata v ON v.wref=n.toWref "
+               "WHERE v.owner IN (3,12) AND n.topic LIKE '%%attacks%%' AND n.time>%d;"
+               % (TAG, TAG, t0))
+    return int(num(inc[0][0])), int(num(outg[0][0]))
+
+
+res_series = _series("a")
+ww_series = _series("w")
+ww_pts = _ww_level_series()
+res_now = [sum(v["res"][i] for v in villages if v["owner"] in ALLY) for i in range(4)]
+now_tr = sum(power_map.get(u, 0) for u in ALLY)
+
+digest = {"now": {"res": res_now, "ww": my_lv, "troops": now_tr}, "win": []}
+for h in (3, 6, 12, 24):
+    t0 = now - h * 3600
+    a0 = _at(res_series, t0)
+    w0 = _at(ww_series, t0)
+    if w0 is None:
+        w0 = _at(ww_pts, t0)
+    st0 = _state_at(t0)
+    old_tr = sum(int(r[3]) for r in st0.values() if int(r[1]) in ALLY) if st0 else None
+    inc, outg = _mil_since(t0)
+    idle, last_ok = _idle_since(t0)
+    digest["win"].append({
+        "h": h,
+        "ww": {"from": w0 if w0 is not None else None, "to": my_lv},
+        "res": ([res_now[i] - a0[i] for i in range(4)] if a0 else None),
+        "supply": _supply_since(t0),
+        "mil": {"in": inc, "out": outg, "troopsFrom": old_tr, "troopsNow": now_tr},
+        "idle": idle,
+        "lastBuild": last_ok,
+    })
+out["digest"] = digest
+
+
+def _cost(level):
+    php = ('include "/var/www/html/GameEngine/Data/buidata.php";'
+           'echo json_encode($bid40[%d]);' % int(level))
+    try:
+        p = subprocess.run(["docker", "exec", "travianz-web", "php", "-r", php],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
+        d = json.loads(p.stdout)
+        return [int(d["wood"]), int(d["clay"]), int(d["iron"])]
+    except Exception:
+        return None
+
+
+def _ww_slots(vid):
+    """奇迹村仓库：[(等级, 是否仓库)]，返回已满 Lv20 的仓库数。"""
+    cols_t = ",".join("f%d" % i + "t" for i in range(19, 41))
+    cols_l = ",".join("f%d" % i for i in range(19, 41))
+    r = sql("SELECT CONCAT_WS(',',%s),CONCAT_WS(',',%s) FROM %sfdata WHERE vref=%d;"
+            % (cols_t, cols_l, TAG, int(vid)))
+    if not r:
+        return 0, 0
+    ty = [int(float(x)) for x in r[0][0].split(",")]
+    lv = [int(float(x)) for x in r[0][1].split(",")]
+    wh = [(l, t, i + 19) for i, (t, l) in enumerate(zip(ty, lv)) if t == 10 and l > 0]
+    return sum(1 for l, _, _ in wh if l >= 20), len(wh)
+
+
+nxt = {"primary": None, "secondary": None}
+try:
+    wv = int((out.get("myww") or {}).get("vref") or 0)
+    if wv:
+        vv = by_id.get(wv) or {}
+        cost = _cost(my_lv + 1) if my_lv < 100 else None
+        stock = (vv.get("res") or [0, 0, 0, 0])[:3]
+        fly = sql("SELECT IFNULL(SUM(s.wood),0),IFNULL(SUM(s.clay),0),IFNULL(SUM(s.iron),0) "
+                  "FROM %ssend s JOIN %smovement m ON m.ref=s.id AND m.sort_type=0 AND m.proc=0 "
+                  "WHERE m.`to`=%d;" % (TAG, TAG, wv))[0]
+        fly = [int(num(x)) for x in fly]
+        q = sql("SELECT level,timestamp FROM %sbdata WHERE wid=%d AND field=99;" % (TAG, wv))
+        wh20, whn = _ww_slots(wv)
+        if my_lv >= 100:
+            nxt["primary"] = {"kind": "done", "title": "奇迹已到 100",
+                              "detail": "本世界结束，去写战报吧。", "auto": True}
+        elif q:
+            eta = int(num(q[0][1]))
+            nxt["primary"] = {
+                "kind": "wait",
+                "title": "等 Lv%s 造完" % q[0][0],
+                "detail": "队列里排着奇迹，预计 %s 完成。这期间不用做任何事。"
+                          % time.strftime("%H:%M", time.localtime(eta)),
+                "auto": True}
+        elif cost and all(stock[i] + fly[i] >= cost[i] for i in range(3)):
+            miss = [max(0, cost[i] - stock[i] - fly[i]) for i in range(3)]
+            nxt["primary"] = {
+                "kind": "auto",
+                "title": "开造 Lv%d" % (my_lv + 1),
+                "detail": "料已够（木 %s / 泥 %s / 铁 %s），ww_up 每 10 分钟检查，最迟 10 分钟内自动开造。"
+                          % tuple(human(x) for x in cost),
+                "auto": True}
+        elif cost:
+            miss = [max(0, cost[i] - stock[i] - fly[i]) for i in range(3)]
+            names = ["木", "泥", "铁"]
+            lack = "、".join("%s %s" % (names[i], human(miss[i])) for i in range(3) if miss[i] > 0)
+            nxt["primary"] = {
+                "kind": "supply",
+                "title": "补运 %s" % lack,
+                "detail": "新都库存 木 %s / 泥 %s / 铁 %s，在途 木 %s / 泥 %s / 铁 %s；ww_supply 每 10 分钟按缺口发车。"
+                          % (human(stock[0]), human(stock[1]), human(stock[2]),
+                             human(fly[0]), human(fly[1]), human(fly[2])),
+                "auto": True,
+                "cmd": "python3 /data/travian-agent/ww_supply.py"}
+        # 备选：只给"不占奇迹时间"的事
+        if whn and wh20 < whn and not q:
+            nxt["secondary"] = {"kind": "queue", "title": "空档升仓库 %d/%d 已满 Lv20" % (wh20, whn),
+                                "detail": "奇迹此刻没在造，正好把这几个小时用掉；有料时自动让路。",
+                                "auto": True}
+        elif vv and vv.get("maxcrop") and vv["res"][3] >= vv["maxcrop"] * 0.9:
+            nxt["secondary"] = {"kind": "crop", "title": "粮仓 %d%%，溢出外运中"
+                                % round(vv["res"][3] * 100.0 / vv["maxcrop"]),
+                                "detail": "crop_overflow 每 2 小时往外运一次，不用管。", "auto": True}
+except Exception as exc:
+    print("warn: next failed:", exc, file=sys.stderr)
+out["next"] = nxt
+
+quests = []
+try:
+    d6 = next((w for w in digest["win"] if w["h"] == 6), None)
+    d24 = next((w for w in digest["win"] if w["h"] == 24), None)
+    supply24 = (d24["supply"]["wood"] + d24["supply"]["clay"] + d24["supply"]["iron"]) if d24 else 0
+    wh20, whn = _ww_slots(int((out.get("myww") or {}).get("vref") or 0)) if out.get("myww") else (0, 0)
+    idle24 = d24["idle"] if d24 else 0
+
+    def _q(qid, title, done, note, cur=None, goal=None):
+        prog = None
+        if cur is not None and goal:
+            prog = max(0.0, min(1.0, float(cur) / float(goal)))
+        quests.append({"id": qid, "title": title, "done": bool(done), "note": note,
+                       "prog": round(prog, 3) if prog is not None else (1.0 if done else 0.0)})
+
+    _q("lv20", "新都 Lv6 → 20", my_lv >= 20, "12-12 05:39", min(my_lv, 20) - 6, 14)
+    _q("supply", "运力 > 100 万/天", supply24 >= 1000000,
+       "24h 实发 %s" % human(supply24), supply24, 1000000)
+    _q("lv50", "Lv20 → 50", my_lv >= 50, "12-15 11:24", min(my_lv, 50) - 20, 30)
+    _q("wh", "仓库 5 槽 Lv20", wh20 >= whn and whn > 0, "%d/%d" % (wh20, whn), wh20, whn)
+    _q("idle", "零空转 24h", idle24 == 0 and my_lv > 0, "等料 %d 小时" % idle24,
+       1 if idle24 == 0 else 0, 1)
+    _q("lv70", "Lv50 → 70", my_lv >= 70, "12-19 04:42", min(my_lv, 70) - 50, 20)
+    _q("lv100", "Lv70 → 100", my_lv >= 100, "12-28 04:00", max(0, my_lv - 70), 30)
+except Exception as exc:
+    print("warn: quests failed:", exc, file=sys.stderr)
+out["quests"] = quests
+out["questNow"] = next((q["id"] for q in quests if not q["done"]), None)
 
 # ---- 24 小时变化（从历史里重建 24h 前的状态）
 delta = {"hours": 24, "troops": {}, "villages": {}}

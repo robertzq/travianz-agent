@@ -58,6 +58,6 @@ echo "  指纹：app-$APPH.js / style-$CSSH.css"
 
 echo "[3/3] 跑一次导出"
 "$SWAS" "cd /data/travian-agent && python3 export_viz.py 2>&1 | tail -2 && \
-  ls -l /data/profile/trstatus/data.js /data/profile/trstatus/history.json"
+  ls -l /data/profile/trstatus/data.js"
 
 echo "完成：https://www.rbthusky.cn/trstatus/"

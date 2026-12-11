@@ -65,17 +65,17 @@ a.pill{text-decoration:none}
 .app{
   height:calc(100% - 58px);padding:10px;display:grid;gap:10px;
   grid-template-columns:minmax(0,1fr) 356px;
-  grid-template-rows:minmax(0,1fr) auto auto;
+  grid-template-rows:auto minmax(0,1fr) auto auto;
 }
 .card{
   background:linear-gradient(180deg,var(--card),#0a1416);
   border:1px solid var(--line);border-radius:12px;
   box-shadow:0 10px 30px rgba(0,0,0,.25);
 }
-.map-card{grid-column:1;grid-row:1;position:relative;overflow:hidden;padding:0}
-.side{grid-column:2;grid-row:1 / span 2;display:flex;flex-direction:column;gap:10px;overflow:auto;padding-right:2px}
-.bottom{grid-column:1;grid-row:2;padding:10px 12px}
-.ticker{grid-column:1 / span 2;grid-row:3;padding:7px 12px;display:flex;gap:14px;align-items:center;overflow:hidden}
+.map-card{grid-column:1;grid-row:2;position:relative;overflow:hidden;padding:0}
+.side{grid-column:2;grid-row:2 / span 2;display:flex;flex-direction:column;gap:10px;overflow:auto;padding-right:2px}
+.bottom{grid-column:1;grid-row:3;padding:10px 12px}
+.ticker{grid-column:1 / span 2;grid-row:4;padding:7px 12px;display:flex;gap:14px;align-items:center;overflow:hidden}
 .side::-webkit-scrollbar{width:8px}
 .side::-webkit-scrollbar-thumb{background:#1d3034;border-radius:4px}
 
@@ -295,6 +295,7 @@ a.pill{text-decoration:none}
     grid-template-columns:minmax(0,1fr);
     grid-template-rows:auto;
   }
+  .digest-card{grid-column:1;grid-row:auto}
   .map-card{grid-column:1;grid-row:auto;height:68vh;min-height:340px}
   .side{grid-column:1;grid-row:auto;overflow-x:clip;overflow-y:visible;padding-right:0}
   .bottom{grid-column:1;grid-row:auto;overflow-x:clip}
@@ -369,6 +370,48 @@ a.pill{text-decoration:none}
 @media (hover: none) and (pointer: coarse){
   .zoom button{min-width:34px;min-height:34px}
   .layers button{min-height:30px}
+}
+
+/* ---- 回归摘要 + 现在就做 ---- */
+.digest-card{grid-column:1 / -1;grid-row:1;padding:10px 13px;display:flex;gap:16px;align-items:flex-start}
+.dg-main{flex:1;min-width:0}
+.dg-head{display:flex;align-items:baseline;gap:8px;margin-bottom:5px}
+.dg-head b{font-size:12px;color:#dbe6ea}
+.dg-head em{font-style:normal;font-size:9.5px;color:var(--dim2)}
+.dg-win{margin-left:auto;display:flex;gap:3px}
+.dg-win button{font:inherit;font-size:9.5px;padding:1px 7px;border-radius:5px;
+  border:1px solid var(--line2);background:rgba(255,255,255,.02);color:var(--dim2);cursor:pointer}
+.dg-win button.on{border-color:rgba(79,209,197,.5);color:var(--teal);background:rgba(79,209,197,.1)}
+.dg-rows{display:flex;flex-wrap:wrap;gap:4px 18px}
+.dg-row{display:flex;gap:7px;font-size:10.5px;align-items:baseline}
+.dg-row b{color:var(--dim2);font-weight:500;min-width:26px}
+.dg-row span{color:#c9d6db}
+.dg-row i{font-style:normal;color:var(--teal);font-size:9.5px}
+.dg-row i.warn{color:#e0a24e}
+.dg-next{flex:1.2;min-width:0;border-left:1px solid rgba(255,255,255,.06);padding-left:16px}
+.dg-next h4{margin:0 0 4px;font-size:9px;letter-spacing:.12em;color:var(--gold2);font-weight:600}
+.dg-act{font-size:11px;color:#dbe6ea;line-height:1.45;margin-bottom:5px}
+.dg-act .k{color:var(--teal);font-weight:600;margin-right:4px}
+.dg-act .d{display:block;font-size:9.5px;color:var(--dim2);margin-top:1px}
+.dg-act .auto{font-size:8.5px;padding:0 4px;border-radius:4px;margin-left:4px;
+  background:rgba(79,209,197,.14);color:var(--teal);vertical-align:1px}
+.dg-act.alt .k{color:var(--dim)}
+
+/* ---- 任务链 ---- */
+#quests .q{display:grid;grid-template-columns:14px minmax(0,1fr) 52px;gap:6px;align-items:center;
+  padding:3px 0;font-size:10.5px}
+#quests .q .k{color:var(--dim2);font-size:10px}
+#quests .q.done .k{color:var(--green)}
+#quests .q .t{color:#c9d6db;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#quests .q.done .t{color:var(--dim2);text-decoration:line-through}
+#quests .q .t em{font-style:normal;font-size:9px;color:var(--dim2);margin-left:6px}
+#quests .q .bar{height:5px;border-radius:3px;background:#121e22;overflow:hidden}
+#quests .q .bar i{display:block;height:100%;background:linear-gradient(90deg,#2f7f76,#4fd1c5)}
+#quests .q.done .bar i{background:linear-gradient(90deg,#2f7f76,#52d68a)}
+
+@media (max-width:760px){
+  .digest-card{flex-direction:column;gap:8px}
+  .dg-next{border-left:0;padding-left:0;border-top:1px solid rgba(255,255,255,.06);padding-top:7px}
 }
 
 /* ---- strategy card ---- */
