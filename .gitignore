@@ -21,3 +21,5 @@ _*.py
 _*.js
 _*.txt
 _*.b64
+_live/
+_shots/
