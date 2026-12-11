@@ -742,8 +742,11 @@ function opCountdown(dep, now) {
 function renderStrategy() {
   const box = $("#strategy");
   const S = D.strategy;
+  const L = (S && S.labels) || {};
+  const T = (k, fb) => L[k] || fb;
   if (!S) {
-    box.innerHTML = "<h3>战略路线</h3><div class='m' style='color:var(--dim2)'>暂无战略数据（strategy.json 未加载）</div>";
+    box.innerHTML = "<h3>" + T("title", "STRATEGY") + "</h3><div class='m' style='color:var(--dim2)'>" +
+      T("empty", "no strategy data") + "</div>";
     return;
   }
   const ph = (S.phases || []).map((p) => {
@@ -752,13 +755,13 @@ function renderStrategy() {
   }).join("");
   const dec = (S.decisions || []).map((d) => {
     const on = d.status === "active";
-    const tag = on ? "执行中" : "已定";
+    const tag = on ? T("active", "ACTIVE") : T("settled", "DONE");
     return `<div class="dec ${on ? "on" : ""}"><div class="t"><b>${esc(d.title)}</b><i>${tag}</i></div>` +
       `<div class="r">${esc(d.reason)}</div></div>`;
   }).join("");
   const dont = (S.dont || []).length
-    ? `<div class="dont"><b>不做：</b>${(S.dont || []).map(esc).join(" · ")}</div>` : "";
-  box.innerHTML = `<h3>战略路线 <span class="note">${esc(S.phase)} ${esc(S.phase_name)}</span></h3>` +
+    ? `<div class="dont"><b>${T("dont", "NO")}: </b>${(S.dont || []).map(esc).join(" \u00b7 ")}</div>` : "";
+  box.innerHTML = `<h3>${T("title", "STRATEGY")} <span class="note">${esc(S.phase)} ${esc(S.phase_name)}</span></h3>` +
     `<div class="ph-row">${ph}</div>` +
     `<div class="goal">${esc(S.goal || "")}</div>` +
     dec + dont;

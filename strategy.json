@@ -3,12 +3,40 @@
   "phase": "P0",
   "phase_name": "资源破局",
   "goal": "新都 Lv6 → Lv20，木料日供 5 万+",
-  "progress": { "cur": 6, "target": 20, "label": "新都奇迹等级" },
+  "progress": {
+    "cur": 6,
+    "target": 20,
+    "label": "新都奇迹等级"
+  },
   "phases": [
-    { "id": "P0", "name": "资源破局", "status": "active", "window": "12-11 ~ 12-20", "goal": "新都 Lv6→Lv20；木料日供 5 万+" },
-    { "id": "P1", "name": "产能军备", "status": "todo", "window": "12-20 ~ 01-10", "goal": "英雄宅 Lv10 + 宝物库 Lv10" },
-    { "id": "P2", "name": "神器争夺", "status": "todo", "window": "01-10 ~", "goal": "抢娜塔族神器补产能" },
-    { "id": "P3", "name": "冲刺 Lv100", "status": "todo", "window": "长期", "goal": "Lv50→Lv100" }
+    {
+      "id": "P0",
+      "name": "资源破局",
+      "status": "active",
+      "window": "12-11 ~ 12-20",
+      "goal": "新都 Lv6→Lv20；木料日供 5 万+"
+    },
+    {
+      "id": "P1",
+      "name": "产能军备",
+      "status": "todo",
+      "window": "12-20 ~ 01-10",
+      "goal": "英雄宅 Lv10 + 宝物库 Lv10"
+    },
+    {
+      "id": "P2",
+      "name": "神器争夺",
+      "status": "todo",
+      "window": "01-10 ~",
+      "goal": "抢娜塔族神器补产能"
+    },
+    {
+      "id": "P3",
+      "name": "冲刺 Lv100",
+      "status": "todo",
+      "window": "长期",
+      "goal": "Lv50→Lv100"
+    }
   ],
   "decisions": [
     {
@@ -16,14 +44,22 @@
       "title": "DWW 常态化掠夺",
       "status": "active",
       "reason": "无联盟、4 村兵 183、木 17.5 万、距新都 41 格内，全服唯一零风险资源源",
-      "steps": ["每日 1-2 轮 3 队 raid", "出发村轮换", "SQL 核对到账"]
+      "steps": [
+        "每日 1-2 轮 3 队 raid",
+        "出发村轮换",
+        "SQL 核对到账"
+      ]
     },
     {
       "id": "zz_wood",
       "title": "zhazha 木料输血",
       "status": "active",
       "reason": "1,205 万木存量，全服最大单一木池；我方木料是唯一硬瓶颈",
-      "steps": ["渣渣首都→新都 30,000/趟", "一天 3-4 趟", "与 DWW 错峰"]
+      "steps": [
+        "渣渣首都→新都 30,000/趟",
+        "一天 3-4 趟",
+        "与 DWW 错峰"
+      ]
     },
     {
       "id": "no_natar",
@@ -57,12 +93,31 @@
   "anchors": {
     "wonder_level": 6,
     "wonder_target": 20,
-    "rival_wonder": { "name": "洛邑", "owner": "武安君", "level": 81, "x": 24, "y": 87 },
-    "my_wonder": { "name": "新都", "wref": 19023, "level": 6, "x": 28, "y": 6 },
+    "rival_wonder": {
+      "name": "洛邑",
+      "owner": "武安君",
+      "level": 81,
+      "x": 24,
+      "y": 87
+    },
+    "my_wonder": {
+      "name": "新都",
+      "wref": 19023,
+      "level": 6,
+      "x": 28,
+      "y": 6
+    },
     "wood_prod": 9600,
     "caravan": 30000,
     "plans_mine": 2,
     "artefacts_mine": 0,
     "artefacts_rival": 3
+  },
+  "labels": {
+    "title": "战略路线",
+    "empty": "暂无战略数据（strategy.json 未加载）",
+    "active": "执行中",
+    "settled": "已定",
+    "dont": "不做"
   }
 }
