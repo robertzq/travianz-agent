@@ -4,9 +4,8 @@
 
 在服务器上运行：读 s4343_* 表，输出
   /data/travian-agent/out/situation.json   完整快照
-  /data/travian-agent/out/viz_history.json 回放历史（增量帧）
+  /data/travian-agent/out/viz_history.json 历史存档（增量帧，供 24h 变化 / 7 天趋势）
   /data/profile/trstatus/data.js           前端数据（兼容 v1）
-  /data/profile/trstatus/history.json      前端回放数据
 
 设计原则
 - 不写任何游戏表。
@@ -594,11 +593,6 @@ try:
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("window.DATA=" + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n")
     os.replace(tmp, os.path.join(static_dir, "data.js"))
-    # 回放数据单独一个文件，避免 data.js 太大
-    tmp2 = os.path.join(static_dir, ".history.json.tmp")
-    with open(tmp2, "w", encoding="utf-8") as f:
-        json.dump(hist, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp2, os.path.join(static_dir, "history.json"))
 except Exception as exc:
     print("warn: failed to write static files:", exc, file=sys.stderr)
 

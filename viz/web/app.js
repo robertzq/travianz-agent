@@ -1,6 +1,6 @@
 /* 世界态势图 v2 — 只读前端
-   数据：data.js（当前快照）+ history.json（回放帧）
-   功能：时间轴回放 / 调动轨迹 / 威胁热力 / 战略摘要 / 作战沙盘
+   数据：data.js（当前快照）
+   功能：调动轨迹 / 威胁热力 / 战略摘要 / 作战沙盘
 */
 "use strict";
 window.addEventListener("error", (e) => {
@@ -74,46 +74,15 @@ const power = (id) => (POWER[id] != null ? POWER[id] : (stats[id] ? stats[id].ho
 const memberTroops = (id) => (BY.size ? V.filter((v) => v.owner === id)
   .reduce((a, v) => a + v.home + v.outN, 0) : 0);
 
-/* ------------------------------------------------------------------ 时间轴状态 */
-let FRAMES = [];
-let ti = -1;                    // -1 = 现在
-let timer = null;
-let playing = false;
-
+/* ------------------------------------------------------------------ 村庄状态 */
 function stOf(vid) {
   const st = stateOf(vid);
   return { o: st.o, p: st.p, n: st.n };
 }
 
 function stateOf(vid) {
-  if (ti >= 0 && FRAMES[ti]) {
-    const s = FRAMES[ti].st.get(vid);
-    if (s) return s;
-  }
   const v = BY.get(vid);
   return v ? { o: v.owner, p: v.pop, n: v.home + v.nat } : { o: 0, p: 0, n: 0 };
-}
-
-function buildFrames(hist) {
-  if (!hist || !hist.base) return;
-  const st = new Map();
-  for (const row of hist.base.v || []) st.set(row[0], { o: row[1], p: row[2], n: row[3] });
-  FRAMES = [{ t: hist.base.t, st: new Map(st) }];
-  for (const f of hist.frames || []) {
-    for (const row of f.c || []) st.set(row[0], { o: row[1], p: row[2], n: row[3] });
-    FRAMES.push({ t: f.t, st: new Map(st) });
-  }
-}
-
-async function loadHistory() {
-  try {
-    const r = await fetch("history.json?v=" + D.now, { cache: "no-store" });
-    if (!r.ok) throw new Error(r.status);
-    buildFrames(await r.json());
-  } catch (e) {
-    console.warn("history unavailable:", e);
-  }
-  setupTimeline();
 }
 
 /* ------------------------------------------------------------------ 地图 */
@@ -979,55 +948,6 @@ function renderTicker() {
     `<span class="tk-item"><time>${hhmm(f.t)}</time><b>${pretty(f.topic)}</b></span>`).join("");
 }
 
-/* ------------------------------------------------------------------ 时间轴 */
-function setupTimeline() {
-  const tl = $("#timeline");
-  if (!FRAMES.length) { tl.classList.add("empty"); return; }
-  tl.classList.remove("empty");
-  ti = FRAMES.length - 1;
-  const sl = $("#tslider");
-  sl.min = 0; sl.max = FRAMES.length - 1; sl.value = ti;
-  sl.oninput = () => { stopPlay(); setFrame(Number(sl.value)); };
-  $("#play").onclick = () => (playing ? stopPlay() : startPlay());
-  $("#tnow").onclick = () => { stopPlay(); setFrame(FRAMES.length - 1); };
-  updateTimelineLabel();
-}
-
-function setFrame(i) {
-  ti = Math.max(0, Math.min(FRAMES.length - 1, i));
-  $("#tslider").value = ti;
-  updateTimelineLabel();
-  draw();
-}
-
-function updateTimelineLabel() {
-  if (!FRAMES.length) return;
-  const last = ti === FRAMES.length - 1;
-  const f = FRAMES[ti];
-  $("#tlabel").textContent = last ? "现在" : "回放 " + md(f.t) + " " + hhmm(f.t);
-  const spanH = (FRAMES[FRAMES.length - 1].t - FRAMES[0].t) / 3600;
-  const hours = ((FRAMES[FRAMES.length - 1].t - f.t) / 3600).toFixed(0);
-  const tip = spanH < 23.5 ? ` · 从 ${hhmm(FRAMES[0].t)} 起积累` : "";
-  $("#tspan").textContent = (last ? `共 ${FRAMES.length} 帧` : `${hours} 小时前 · 共 ${FRAMES.length} 帧`) + tip;
-}
-
-function startPlay() {
-  playing = true;
-  $("#play").textContent = "❚";
-  if (ti >= FRAMES.length - 1) setFrame(0);
-  timer = setInterval(() => {
-    if (ti >= FRAMES.length - 1) { stopPlay(); return; }
-    setFrame(ti + 1);
-  }, 650);
-}
-
-function stopPlay() {
-  playing = false;
-  $("#play").textContent = "▶";
-  if (timer) clearInterval(timer);
-  timer = null;
-}
-
 /* ------------------------------------------------------------------ 时钟 */
 function tick() {
   const d = new Date();
@@ -1048,7 +968,6 @@ function boot() {
   renderSummary(); renderStrategy(); renderPower(); renderOps();
   renderNatar(); renderWonder(); renderTicker(); renderLegend(); renderStats(); renderThreat();
   resize();
-  loadHistory();
   tick();
   setInterval(tick, 1000);
   window.addEventListener("resize", () => { resize(); placeBrief(); });
