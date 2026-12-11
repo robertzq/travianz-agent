@@ -164,6 +164,36 @@ for r in sql("SELECT moveid,sort_type,`from`,`to`,endtime,proc FROM %smovement W
                 "end": int(r[4]), "proc": int(r[5])})
 out["movement"] = mov
 
+# ---- 来袭预警：非我方发起的、目标是我方村庄的行军
+incoming = []
+try:
+    rows = sql("SELECT m.moveid,m.`from`,m.`to`,m.sort_type,m.endtime,"
+               + ",".join("IFNULL(a.t%d,0)" % i for i in range(1, 12))
+               + ",IFNULL(a.attack_type,0) FROM %smovement m "
+                 "LEFT JOIN %sattacks a ON a.id=m.ref "
+                 "WHERE m.proc=0 AND m.sort_type IN (3,4);" % (TAG, TAG))
+    for r in rows:
+        to_v = by_id.get(int(num(r[2])))
+        if not to_v or to_v["owner"] not in ALLY:
+            continue
+        fr = by_id.get(int(num(r[1])))
+        if fr and fr["owner"] in ALLY:
+            continue
+        n = sum(int(num(x)) for x in r[5:16])
+        if n <= 0:
+            continue
+        incoming.append({
+            "from": (fr["name"] if fr else "?").strip(),
+            "fromOwner": int(fr["owner"]) if fr else 0,
+            "to": to_v["name"], "toId": int(to_v["id"]),
+            "eta": int(num(r[4])), "type": int(num(r[3])), "n": n,
+            "natar": bool(fr and int(fr["owner"]) == 3),
+        })
+    incoming.sort(key=lambda x: x["eta"])
+except Exception as exc:
+    print("warn: incoming failed:", exc, file=sys.stderr)
+out["incoming"] = incoming
+
 # ---- 世界奇迹
 out["ww"] = [{"id": int(r[0]), "vref": int(r[1]), "level": int(num(r[3])), "type": int(r[2])}
              for r in sql("SELECT id,wid,type,level FROM %sbdata WHERE type=40;" % TAG)]

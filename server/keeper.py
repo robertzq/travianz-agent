@@ -58,7 +58,15 @@ BUILD_NAMES = {1: "木材", 2: "黏土", 3: "铁矿", 4: "粮食", 5: "锯木厂
                20: "马厩", 21: "工场", 22: "学院", 23: "藏身洞", 24: "市政厅", 25: "行宫", 26: "宫殿",
                27: "宝物库", 29: "大兵营", 30: "大马厩", 31: "城墙", 34: "石匠铺", 37: "英雄宅",
                38: "大仓库", 39: "大粮仓", 40: "奇迹"}
-UNIT = {"name": "帝国骑士", "wood": 550, "clay": 440, "iron": 320, "crop": 100, "pop": 3, "bld": 20}
+# 现阶段进攻兵使命结束（打洛邑不掉级、死号农场已空），练兵一律优先防御兵：
+#   禁卫 u2（兵营 19）：460 资源换 65 步防，1 粮/h —— 性价比最高
+#   帝国骑士 u5（马厩 20）：仅在没兵营时兜底（65 步防但吃 3 粮/h）
+UNITS = {
+    "2": {"name": "禁卫", "wood": 100, "clay": 130, "iron": 160, "crop": 70, "pop": 1, "bld": 19},
+    "1": {"name": "罗马步兵", "wood": 120, "clay": 100, "iron": 150, "crop": 30, "pop": 1, "bld": 19},
+    "5": {"name": "帝国骑士", "wood": 550, "clay": 440, "iron": 320, "crop": 100, "pop": 3, "bld": 20},
+}
+UNIT = UNITS["5"]
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -451,13 +459,14 @@ def finish_builds():
 
 # ---------------------------------------------------------------- 练兵
 def train():
-    rows = sql("SELECT v.wref,w.x,w.y,v.name,v.wood,v.clay,v.iron,v.crop,t.t5,"
+    rows = sql("SELECT v.wref,w.x,w.y,v.name,v.wood,v.clay,v.iron,v.crop,t.t2,t.t5,"
                "(u.u1+u.u2+u.u3+u.u4*2+u.u5*3+u.u6*4+u.u7*3+u.u8*3+u.u9*5+u.u10) "
                "FROM %s_vdata v JOIN %s_wdata w ON w.id=v.wref "
                "LEFT JOIN %s_tdata t ON t.vref=v.wref LEFT JOIN %s_units u ON u.vref=v.wref "
                "WHERE v.owner=%d AND v.wref NOT IN (SELECT vref FROM %s_fdata WHERE f99t=40) "
                "ORDER BY v.pop DESC;" % (TAG, TAG, TAG, TAG, MY_UID, TAG))
-    stable = {}
+    # 槽位：19=兵营（禁卫），20=马厩（帝骑）
+    bld = {}
     lv = ",".join("f.f%d" % i for i in range(19, 41))
     ty = ",".join("f.f%dt" % i for i in range(19, 41))
     for r in sql("SELECT f.vref,CONCAT_WS(',',%s),CONCAT_WS(',',%s) FROM %s_fdata f "
@@ -465,26 +474,33 @@ def train():
         L = [int(float(x)) for x in r[1].split(",")]
         T = [int(float(x)) for x in r[2].split(",")]
         for i in range(22):
-            if T[i] == 20 and L[i] > 0:
-                stable[r[0]] = (19 + i, L[i])
+            if T[i] in (19, 20) and L[i] > 0:
+                bld.setdefault(r[0], {})[T[i]] = 19 + i
     total = 0
     for r in rows:
-        wref, xy, name = r[0], r[1] + "|" + r[2], r[3]
+        wref, xy = r[0], r[1] + "|" + r[2]
         wood, clay, iron, crop = float(r[4]), float(r[5]), float(r[6]), float(r[7])
-        if str(r[8]) != "1" or wref not in stable:
-            continue
         if crop < 30000:
             continue
-        amt = int(min(wood / UNIT["wood"], clay / UNIT["clay"],
-                      iron / UNIT["iron"], crop / UNIT["crop"]) * 0.85)
-        amt = min(amt, int(crop * 0.10 / UNIT["pop"]), 300)
+        # 有兵营且禁卫已解锁 → 练禁卫；否则退回马厩练帝骑
+        ui = slot = None
+        # 兵营：禁卫要在学院研究过（tdata.t2=1）才能练，没研究就练罗马步兵
+        if 19 in bld.get(wref, {}):
+            ui, slot = ("2" if str(r[8]) == "1" else "1"), bld[wref][19]
+        elif str(r[9]) == "1" and 20 in bld.get(wref, {}):
+            ui, slot = "5", bld[wref][20]
+        if not ui:
+            continue
+        u = UNITS[ui]
+        amt = int(min(wood / u["wood"], clay / u["clay"],
+                      iron / u["iron"], crop / u["crop"]) * 0.85)
+        amt = min(amt, int(crop * 0.10 / u["pop"]), 300)
         if amt < 20:
             continue
-        slot = stable[wref][0]
         curl('-b %s -c %s -L -o /dev/null "%s/dorf1.php?newdid=%s"' % (JAR, JAR, BASE, wref))
         curl('-b %s -c %s -o /dev/null -X POST "%s/build.php" -d "id=%s" -d "ft=t1" '
-             '-d "t5=%s" -d "s1=ok"' % (JAR, JAR, BASE, slot, amt))
-        log("练兵 %s %s x%d" % (xy, UNIT["name"], amt))
+             '-d "t%s=%s" -d "s1=ok"' % (JAR, JAR, BASE, slot, ui, amt))
+        log("练兵 %s %s x%d" % (xy, u["name"], amt))
         total += amt
         time.sleep(1)
     return total

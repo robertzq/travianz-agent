@@ -329,8 +329,9 @@ function drawTrails(t) {
     if (!a || !b) continue;
     const own = stateOf(a.id).o;
     const c = MEMBERS[own] ? MEMBERS[own].c : (own === 8 || own === 17 ? CC.rival : CC.neutral);
-    ctx.strokeStyle = hexA(c, 0.6);
-    ctx.lineWidth = 1.4;
+    const hostile = ALLY.has(stateOf(b.id).o) && !ALLY.has(own);
+    ctx.strokeStyle = hostile ? "rgba(224,90,78,.8)" : hexA(c, 0.6);
+    ctx.lineWidth = hostile ? 2 : 1.4;
     curve(wx(a.x), wy(a.y), wx(b.x), wy(b.y), 0.16);
   }
   ctx.setLineDash([]);
@@ -741,6 +742,32 @@ function pct(a, b) {
   return Math.max(0, Math.min(100, Math.round((a / b) * 1000) / 10));
 }
 
+function etaText(ts) {
+  const d = Math.round(ts - Date.now() / 1000);
+  if (d <= 0) return "已到达";
+  if (d < 90) return d + " 秒后到";
+  if (d < 3600) return Math.round(d / 60) + " 分钟后到";
+  return Math.floor(d / 3600) + " 小时 " + Math.round((d % 3600) / 60) + " 分后到";
+}
+
+function incomingHtml() {
+  const inc = D.incoming || [];
+  if (!inc.length) return "";
+  const rows = inc.slice(0, 3).map((a) => `<div class="al ${a.natar ? "natar" : "foe"}" data-eta="${a.eta}">
+      <b>${a.natar ? "娜塔来袭" : "敌军来袭"}</b>
+      <span>${esc(a.from)} → <i>${esc(a.to)}</i> · ${fmtInt(a.n)} 兵</span>
+      <em data-cd>${etaText(a.eta)}</em>
+    </div>`).join("");
+  return `<div class="dg-alert">${rows}</div>`;
+}
+
+function tickAlerts() {
+  document.querySelectorAll(".dg-alert .al").forEach((el) => {
+    const cd = el.querySelector("[data-cd]");
+    if (cd) cd.textContent = etaText(Number(el.dataset.eta));
+  });
+}
+
 function renderDigest() {
   const box = $("#digest");
   if (!box) return;
@@ -782,7 +809,7 @@ function renderDigest() {
       <span class="k">${alt ? "备选" : "▸"} ${esc(a.title)}</span>${a.auto ? '<span class="auto">自动</span>' : ""}
       <span class="d">${esc(a.detail || "")}</span></div>` : "";
 
-  box.innerHTML = `<div class="dg-main">
+  box.innerHTML = incomingHtml() + `<div class="dg-main">
       <div class="dg-head"><b>${sinceText() ? "你不在的 " + sinceText() : "最近 " + (w ? w.h : 6) + " 小时"}</b>
         <em>只看变化，不用点</em><div class="dg-win">${chips}</div></div>
       <div class="dg-rows">${rows.map((r) => `<div class="dg-row"><b>${r[0]}</b><span>${r[1]}</span><i>${r[2]}</i></div>`).join("")}</div>
@@ -1160,6 +1187,7 @@ function tick() {
     timeZone: TZ, hour12: false, month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit",
   });
+  tickAlerts();
   if (D.ops) renderOps();
 }
 
