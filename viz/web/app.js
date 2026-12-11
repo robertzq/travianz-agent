@@ -761,7 +761,16 @@ function renderStrategy() {
   }).join("");
   const dont = (S.dont || []).length
     ? `<div class="dont"><b>${T("dont", "NO")}: </b>${(S.dont || []).map(esc).join(" \u00b7 ")}</div>` : "";
+  const R = S.race;
+  const race = (R && R.mine && R.rival)
+    ? `<div class="race">
+        <div class="rr"><b>${esc(R.mine.name)}</b><span>Lv${esc(R.mine.level)} → ${esc(R.mine.eta)}</span><em>${esc(R.mine.days)} 天</em></div>
+        <div class="rr rv"><b>${esc(R.rival.name)}</b><span>Lv${esc(R.rival.level)} → ${esc(R.rival.eta)}</span><em>${esc(R.rival.days)} 天</em></div>
+        <div class="rg">差 ${esc(R.gap_days)} 天${R.note ? " · " + esc(R.note) : ""}</div>
+      </div>`
+    : "";
   box.innerHTML = `<h3>${T("title", "STRATEGY")} <span class="note">${esc(S.phase)} ${esc(S.phase_name)}</span></h3>` +
+    race +
     `<div class="ph-row">${ph}</div>` +
     `<div class="goal">${esc(S.goal || "")}</div>` +
     dec + dont;

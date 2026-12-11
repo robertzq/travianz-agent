@@ -1,98 +1,133 @@
 {
-  "updated": "2026-12-11T09:20:00+08:00",
+  "updated": "2026-12-11T11:00:00+08:00",
   "phase": "P0",
-  "phase_name": "资源破局",
-  "goal": "新都 Lv6 → Lv20，木料日供 5 万+",
+  "phase_name": "抢时间",
+  "goal": "新都 Lv6→Lv70：每级空转 <1 小时、到料 ≥ 下一级需求 ×1.2。我们 12-28 到 100，洛邑 12-21 到 100",
   "progress": {
     "cur": 6,
-    "target": 20,
+    "target": 70,
     "label": "新都奇迹等级"
+  },
+  "race": {
+    "mine": {
+      "name": "新都",
+      "owner": "我们",
+      "level": 6,
+      "eta": "12-28 04:04",
+      "days": 16.7
+    },
+    "rival": {
+      "name": "洛邑",
+      "owner": "武安君",
+      "level": 81,
+      "eta": "12-21 23:54",
+      "days": 10.6
+    },
+    "gap_days": 6.2,
+    "note": "建造时间 401.6h 是物理下限（神器不影响建造时间）；只有洛邑停摆 ≥6 天才翻盘"
   },
   "phases": [
     {
       "id": "P0",
-      "name": "资源破局",
+      "name": "抢时间",
       "status": "active",
       "window": "12-11 ~ 12-20",
-      "goal": "新都 Lv6→Lv20；木料日供 5 万+"
+      "goal": "新都 Lv6→70，建造队列永不停"
     },
     {
       "id": "P1",
-      "name": "产能军备",
+      "name": "冲刺",
       "status": "todo",
-      "window": "12-20 ~ 01-10",
-      "goal": "英雄宅 Lv10 + 宝物库 Lv10"
+      "window": "12-20 ~ 结束",
+      "goal": "Lv70→100，12-28 前完成"
     },
     {
       "id": "P2",
-      "name": "神器争夺",
+      "name": "机会窗口",
       "status": "todo",
-      "window": "01-10 ~",
-      "goal": "抢娜塔族神器补产能"
-    },
-    {
-      "id": "P3",
-      "name": "冲刺 Lv100",
-      "status": "todo",
-      "window": "长期",
-      "goal": "Lv50→Lv100"
+      "window": "触发式",
+      "goal": "洛邑停摆 ≥6 天则接管第一"
     }
   ],
   "decisions": [
     {
-      "id": "dww",
-      "title": "DWW 常态化掠夺",
+      "id": "supply",
+      "title": "运力拉满：木泥铁持续进新都",
       "status": "active",
-      "reason": "无联盟、4 村兵 183、木 17.5 万、距新都 41 格内，全服唯一零风险资源源",
+      "reason": "新都只有 1 木/1 泥/1 铁田，各 3,000/h，材料全靠商队；走廊上限 970 万/天，原来只跑了 4%",
       "steps": [
-        "每日 1-2 轮 3 队 raid",
-        "出发村轮换",
-        "SQL 核对到账"
+        "按缺口发车，不多运",
+        "近村优先，远村补量",
+        "库存 + 在途一起算，防溢出"
       ]
     },
     {
-      "id": "zz_wood",
-      "title": "zhazha 木料输血",
+      "id": "queue",
+      "title": "建造队列优先给奇迹",
       "status": "active",
-      "reason": "1,205 万木存量，全服最大单一木池；我方木料是唯一硬瓶颈",
+      "reason": "新都只有 3 个并行槽，仓库升级会直接堵死奇迹；仓库只在奇迹等料时升，且最多占 1 槽",
       "steps": [
-        "渣渣首都→新都 30,000/趟",
-        "一天 3-4 趟",
-        "与 DWW 错峰"
+        "奇迹在造时仓库不动",
+        "料够七成时不升仓库",
+        "同时最多 1 个仓库任务"
+      ]
+    },
+    {
+      "id": "dww",
+      "title": "DWW 余仓扫尾",
+      "status": "active",
+      "reason": "一夜 5 路已把主仓打空（20998 只剩 300×4）；四村还剩木 13.2 万 / 泥 12.8 万 / 铁 12.9 万",
+      "steps": [
+        "顺手扫尾，不再专门排期"
       ]
     },
     {
       "id": "no_natar",
       "title": "不打娜塔族据点",
       "status": "settled",
-      "reason": "104 村木料 35.7 万，平均 3,431/村，成本远超收益；静态 BOSS 什么时候打都在",
+      "reason": "104 村合计木 35.7 万，平均 3,431/村；娜塔是静态 BOSS，不产不建不练",
       "steps": []
     },
     {
       "id": "no_waj",
       "title": "不打武安君",
       "status": "settled",
-      "reason": "领先 75 级无动机冲突；单村堆兵 3.5 万硬碰硬不划算",
+      "reason": "不是打不动：奇迹等级只在村子被征服时 -1，普通攻击/投石车不掉级（Automation.php:2044/2112），打他零战略收益",
       "steps": []
     },
     {
       "id": "plan_ok",
       "title": "图纸不作为瓶颈",
       "status": "settled",
-      "reason": "联盟 2 张 active（我 24419 + zhazha 11178），满足 Lv100 门槛",
+      "reason": "allowWwUpgrade 只查 owner + type=11 + active=1；我们 24419 + 渣渣 11178 两张 active，Lv50+ 门槛已过",
+      "steps": []
+    },
+    {
+      "id": "no_fields",
+      "title": "不升村、不升田",
+      "status": "settled",
+      "reason": "新都一块资源田 Lv15→20 要 745 万材料，只换 +1.5 万/天，回本 63 天 > 剩余 17 天；分村回本 91 天",
+      "steps": []
+    },
+    {
+      "id": "oasis_full",
+      "title": "不占绿洲（名额已满）",
+      "status": "settled",
+      "reason": "英雄宅 type37 Lv20 只能占 3 个绿洲，19224/19424/19629 已占满（都是 +50% 粮的作物绿洲）",
       "steps": []
     }
   ],
   "dont": [
     "打娜塔族据点抢资源",
     "打武安君 / 洛邑",
-    "追抢 inactive 图纸",
-    "NPC 置换新都粮（奇迹村被代码排除）",
-    "无英雄宅就占绿洲"
+    "抢神器补产能（没有产能神器，也不影响建造时间）",
+    "升村 / 升田（回本 60~90 天）",
+    "再占绿洲（3 个名额已满）",
+    "仓库升级与奇迹抢建造槽"
   ],
   "anchors": {
     "wonder_level": 6,
-    "wonder_target": 20,
+    "wonder_target": 60,
     "rival_wonder": {
       "name": "洛邑",
       "owner": "武安君",
@@ -107,11 +142,23 @@
       "x": 28,
       "y": 6
     },
-    "wood_prod": 9600,
+    "prod_wood_h": 83395,
+    "prod_clay_h": 77880,
+    "prod_iron_h": 78009,
+    "need_total_wan": 10522,
+    "stock_total_wan": 3959,
     "caravan": 30000,
+    "corridor_cap_day": 9715106,
+    "build_hours_left": 401.6,
     "plans_mine": 2,
     "artefacts_mine": 0,
-    "artefacts_rival": 3
+    "artefacts_rival": 3,
+    "prod_day_wan": 574,
+    "prod_day_wan_after_bonus": 459,
+    "rival_prod_day_wan": 377,
+    "rival_need_wan": 4583,
+    "bonus_expire": "2026-12-14 15:28",
+    "rival_bonus_expire": "2026-12-16 21:15"
   },
   "labels": {
     "title": "战略路线",

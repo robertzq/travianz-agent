@@ -120,7 +120,7 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 
 1. **拆 3 个纯辅助建筑腾槽**：石匠(34) Lv20、马槽(41) Lv16、竞技场(14) Lv15 —— 只影响建筑耐久/骑兵训练速度/练兵速度；**粮仓(11) 一个不动**（15 田村粮产高，拆了天天爆仓，主人明确否决）。
 2. **空槽建仓库**：`GET dorf2.php?id=<槽>&a=10&c=<checker>`（槽 20/29/35）。
-3. **自动化接续**：`/data/travian-agent/wh_upgrade.py`（cron 每 2 分钟 + flock）—— 槽空就建、有仓库就升，直到 3 个都到 Lv20；日志 `wh_upgrade.log`。
+3. **自动化接续**：`/data/travian-agent/wh_upgrade.py`（cron 每 2 分钟 + flock）—— 槽空就建、有仓库就升，直到 3 个都到 Lv20；日志 `wh_upgrade.log`。**注意闸门**：奇迹在造 / 料已够 / 已有 2 个任务 / 仓库已在队列时一律让路（建造时间才是奇迹赛道的物理下限）。
 4. **结果**：2 个原有仓库 + 3 个新建 = **5 仓库 = 1,200,000**，够奇迹 Lv100。
 
 **几个必须知道的限制**：
@@ -171,7 +171,7 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 - **checker 正则要加负向断言**：`(?<![a-z])checker\|s:\d+:"([^"]*)"`，否则 session 文件里的 `mchecker` 会先被匹配上，拿到错误令牌。
 - **`ww_up.py` 的 busy 检查必须只查奇迹槽**：原写法 `SELECT COUNT(*) FROM bdata WHERE wid=<奇迹村>` 只要村里有任何建筑任务就跳过升级 —— 建仓库会让奇迹永久停摆。已改为 `... AND field=99`（2026-12-10，备份 `ww_up.py.bak-whfix-*`）。
 - **`ww_up.py` 还会崩 `ValueError: could not convert string to float: 'NULL'`**：它取 `level, UNIX_TIMESTAMP(timestamp)` 两列，仓库行的 timestamp 为 NULL。加 `AND field=99` 后同时修掉。
-- **crontab 已有一整套自动化**：`Automation.php` 每分钟、`keeper.py` 每小时、`ww_up.py`(*/10)、`wh_upgrade.py`(*/2，奇迹村仓库槽 20/29/35)、`crop_overflow.py`(粮溢出)、`crop_topup.py`(*/20)、`endgame.py`(*/15)、`export_viz.py`(*/15)、`strike.py`、`alt_cron.py`(小号)。加新脚本前先 `crontab -l`，别重复造轮子或打架。
+- **crontab 已有一整套自动化**：`Automation.php` 每分钟、`keeper.py` 每小时、`ww_up.py`(*/10)、`ww_supply.py`(*/10，木泥铁进奇迹村)、`wh_upgrade.py`(*/2，奇迹村仓库槽 20/29/35)、`crop_overflow.py`(粮溢出)、`crop_topup.py`(*/20)、`endgame.py`(*/15)、`export_viz.py`(*/15)、`strike.py`、`alt_cron.py`(小号)。加新脚本前先 `crontab -l`，别重复造轮子或打架。
 
 ## 态势图（tv map）
 

@@ -16,6 +16,7 @@
 | `server/strike.py` | 服务器端定时出兵（计划文件驱动） | ✅ 换计划文件 |
 | `server/endgame.py` | 末盘监控 + 娜塔反扑预警 + 胜利结算页 | ✅ |
 | `server/ww_up.py` | 奇迹村自动升级（资源够就开造） | ✅ |
+| `server/ww_supply.py` | 木/泥/铁持续送进奇迹村（按缺口发车） | ✅ |
 | `server/wh_upgrade.py` | 奇迹村仓库无限升（槽 20/29/35） | ✅ |
 | `server/crop_overflow.py` | 奇迹村粮溢出外运 | ✅ |
 | `server/crop_topup.py` | 存兵村粮食补给 | ✅ |
@@ -78,6 +79,7 @@ docker exec travianz-web php -l /var/www/html/GameEngine/Automation.php
 */15 * * * * flock -n /var/lock/travian-endgame.lock python3 /data/travian-agent/endgame.py
 */10 * * * * flock -n /var/lock/travian-ww.lock      python3 /data/travian-agent/ww_up.py
 */2 * * * *  flock -n /var/lock/travian-wh.lock      python3 /data/travian-agent/wh_upgrade.py
+*/10 * * * * flock -n /var/lock/travian-supply.lock  python3 /data/travian-agent/ww_supply.py
 */20 * * * * flock -n /var/lock/travian-topup.lock   python3 /data/travian-agent/crop_topup.py
 25 */2 * * * flock -n /var/lock/travian-crop.lock    python3 /data/travian-agent/crop_overflow.py
 * * * * *   flock -n /var/lock/travian-strike.lock   python3 /data/travian-agent/strike.py tick

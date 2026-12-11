@@ -41,10 +41,20 @@ push "$EXPORT" "/tmp/export_viz.py.new"
   chmod 755 /data/travian-agent/export_viz.py"
 
 echo "[2/3] 前端"
+# index.html 引用的是带内容指纹的文件名（app-<hash>.js / style-<hash>.css），
+# 这样改了前端就不用担心浏览器/nginx 缓存旧版本。这里按当前内容重新算指纹。
+APPH="$(md5 -q "$WEB/app.js" | cut -c1-7)"
+CSSH="$(md5 -q "$WEB/style.css" | cut -c1-7)"
+sed -e "s/app-[0-9a-f]\{7\}\.js/app-$APPH.js/" \
+    -e "s/style-[0-9a-f]\{7\}\.css/style-$CSSH.css/" \
+    "$WEB/index.html" > /tmp/index.html.deploy
 "$SWAS" "cd /data/profile/trstatus && for f in index.html app.js style.css; do cp \$f \$f.bak-\$(date +%m%d-%H%M) 2>/dev/null || true; done"
-for f in index.html app.js style.css; do
-  push "$WEB/$f" "/data/profile/trstatus/$f"
-done
+push /tmp/index.html.deploy "/data/profile/trstatus/index.html"
+push "$WEB/app.js" "/data/profile/trstatus/app-$APPH.js"
+push "$WEB/style.css" "/data/profile/trstatus/style-$CSSH.css"
+push "$WEB/app.js" "/data/profile/trstatus/app.js"
+push "$WEB/style.css" "/data/profile/trstatus/style.css"
+echo "  指纹：app-$APPH.js / style-$CSSH.css"
 
 echo "[3/3] 跑一次导出"
 "$SWAS" "cd /data/travian-agent && python3 export_viz.py 2>&1 | tail -2 && \
