@@ -58,7 +58,7 @@ def main():
     if lvl >= 100:
         log("奇迹已 100 级")
         return
-    busy = keeper.sql("SELECT COUNT(*) FROM %s_bdata WHERE wid=%d;" % (TAG, WW))
+    busy = keeper.sql("SELECT COUNT(*) FROM %s_bdata WHERE wid=%d AND field=99;" % (TAG, WW))
     if busy and int(float(busy[0][0])) > 0:
         return                      # 正在造，什么都不做
 
@@ -91,7 +91,7 @@ def main():
                 % (keeper.JAR, keeper.JAR, keeper.BASE, ck))
     time.sleep(1)
     after = keeper.sql("SELECT f99 FROM %s_fdata WHERE vref=%d;" % (TAG, WW))[0][0]
-    q = keeper.sql("SELECT level,UNIX_TIMESTAMP(timestamp) FROM %s_bdata WHERE wid=%d;"
+    q = keeper.sql("SELECT level,timestamp FROM %s_bdata WHERE wid=%d AND field=99;"
                    % (TAG, WW))
     if q:
         log("✓ 已排产 Lv%s，预计 %s 完成（现有 %s）"

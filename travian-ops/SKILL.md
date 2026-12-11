@@ -171,7 +171,7 @@ tv scout X Y [--count 1] [--wref W] [--yes]   # 侦察（attack + t4）
 - **checker 正则要加负向断言**：`(?<![a-z])checker\|s:\d+:"([^"]*)"`，否则 session 文件里的 `mchecker` 会先被匹配上，拿到错误令牌。
 - **`ww_up.py` 的 busy 检查必须只查奇迹槽**：原写法 `SELECT COUNT(*) FROM bdata WHERE wid=<奇迹村>` 只要村里有任何建筑任务就跳过升级 —— 建仓库会让奇迹永久停摆。已改为 `... AND field=99`（2026-12-10，备份 `ww_up.py.bak-whfix-*`）。
 - **`ww_up.py` 还会崩 `ValueError: could not convert string to float: 'NULL'`**：它取 `level, UNIX_TIMESTAMP(timestamp)` 两列，仓库行的 timestamp 为 NULL。加 `AND field=99` 后同时修掉。
-- **crontab 已有一整套自动化**：`Automation.php` 每分钟、`keeper.py` 每小时、`ww_up.py`(*/10)、`crop_overflow.py`(粮溢出)、`crop_topup.py`(*/20)、`endgame.py`(*/15)、`export_viz.py`(*/15)、`strike.py`、`alt_cron.py`(小号)。加新脚本前先 `crontab -l`，别重复造轮子或打架。
+- **crontab 已有一整套自动化**：`Automation.php` 每分钟、`keeper.py` 每小时、`ww_up.py`(*/10)、`wh_upgrade.py`(*/2，奇迹村仓库槽 20/29/35)、`crop_overflow.py`(粮溢出)、`crop_topup.py`(*/20)、`endgame.py`(*/15)、`export_viz.py`(*/15)、`strike.py`、`alt_cron.py`(小号)。加新脚本前先 `crontab -l`，别重复造轮子或打架。
 
 ## 态势图（tv map）
 
